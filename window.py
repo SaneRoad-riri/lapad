@@ -7,6 +7,7 @@ import asyncio, functools, json, os, queue, re, ssl, sys, threading, time, webbr
 from pathlib import Path
 
 import lapad  # first, because it tells Windows to use real pixels
+import memory
 import aiohttp
 import certifi
 import customtkinter as ctk
@@ -28,6 +29,7 @@ RELEASES = "https://github.com/SaneRoad-riri/lapad/releases"
 NEWS = "https://api.github.com/repos/SaneRoad-riri/lapad/releases?per_page=20"  # "latest" would leave out the beta versions
 NEWS_HOURS = 12
 SAVED = Path(os.environ.get("APPDATA", Path.home())) / "LaPad" / "settings.json"
+DEVICES = SAVED.with_name("devices.dat")
 
 
 def mix(a, b, part):
@@ -140,7 +142,7 @@ class Engine:
     def __init__(self, options):
         self.options, self.events = options, queue.Queue()
         self.app = self.halt = self.ip = None  # halt stops the server
-        self.sets, self.look = lapad.tidy_buttons(), {}
+        self.sets, self.look, self.memory = lapad.tidy_buttons(), {}, memory.Memory(DEVICES)
         self.loop = asyncio.new_event_loop()
         threading.Thread(target=self.loop.run_forever, daemon=True).start()
 
@@ -150,7 +152,7 @@ class Engine:
     async def start(self):
         await self.stop()
         try:
-            self.app, self.ip = lapad.build(self.options, self)
+            self.app, self.ip = lapad.build(self.options, self, self.memory)
             self.app.buttons, self.app.look = self.sets, self.look
             if self.ip.startswith("127.") and not self.options.ip:
                 return self.events.put(("problem", "No Wi-Fi", "Connect this laptop to your home Wi-Fi, then try again."))
@@ -167,7 +169,7 @@ class Engine:
     async def stop(self):
         halt, self.halt = self.halt, None
         if self.app:
-            await self.app.disconnect()
+            await self.app.disconnect(closing=True)
         if halt:
             await halt()
 
@@ -176,12 +178,22 @@ class Engine:
         a = self.app
         if self.halt and not (a.busy or a.locked or a.private or self.options.ip) and lapad.lan_ip() != self.ip:
             await self.start()
+        elif self.halt and not (a.busy or a.locked) and a.freshen():
+            a.announce()  # the code to scan has the new certificate in it
 
     async def unlock(self):
         self.app.unlock()
 
     async def disconnect(self):
         await self.app.disconnect()
+
+    async def forget(self, name):
+        """One remembered device, or all of them if there is no name."""
+        try:
+            await self.app.forget(name) if self.app else self.memory.forget(name)
+        except OSError:
+            self.events.put(("unsaved",))
+        self.events.put(("devices",))
 
     def picture(self, name):
         self.options.width, self.options.quality = PICTURE[name]
@@ -231,8 +243,10 @@ class Engine:
     def waiting(self, app):
         self.events.put(("waiting", app.url, app.code, app.link, app.safe))
 
-    def connected(self, who):
+    def connected(self, who, silent=False):
         self.events.put(("connected", who))
+        if silent:
+            self.events.put(("silent",))
 
     def note(self, text):
         self.events.put(("note", text))
@@ -240,13 +254,13 @@ class Engine:
     def locked(self):
         self.events.put(("locked",))
 
-    async def allow(self, who, back=False):
+    async def allow(self, who, back=False, may=False):
         answer = self.loop.create_future()
 
         def reply(yes):
             self.loop.call_soon_threadsafe(lambda: answer.done() or answer.set_result(yes))
 
-        self.events.put(("ask", who, back, reply))
+        self.events.put(("ask", who, back, may, reply))
         try:
             return await asyncio.wait_for(answer, lapad.ASK_SECONDS)
         except asyncio.TimeoutError:
@@ -284,7 +298,7 @@ class Page(ctk.CTkScrollableFrame):
 
 
 class Window(ctk.CTk):
-    MENU = (("", ("Dashboard",)), ("Customize", ("Buttons", "Drawing", "Appearance")), ("Support", ("Help",)))
+    MENU = (("", ("Dashboard", "Devices")), ("Customize", ("Buttons", "Drawing", "Appearance")), ("Support", ("Help",)))
 
     def __init__(self, engine):
         super().__init__()
@@ -294,6 +308,7 @@ class Window(ctk.CTk):
         self.set_now, self.picked = "Drawing", None  # on the Buttons page: which set, and which button in it
         self.own_round = 0
         self.own = None  # the keys of a button being made, None while none is
+        self.trouble = ""  # on the Devices page: what went wrong
         self.newer = ()  # a version that is out and newer than this one
         engine.buttons(self.settings["buttons"])
         self.dress_ipad()
@@ -462,10 +477,18 @@ class Window(ctk.CTk):
         self.pages[name] = self.about(name), self.page
         getattr(self, "show_" + name.lower())()
 
+    def easy(self):
+        """Is there a device that needs no code right now?"""
+        return bool(self.engine.app and self.engine.app.place is not None and self.engine.memory.devices)
+
     def about(self, page):
         """What a page was built for. While this stays the same, the page is kept."""
         if page == "Dashboard":
-            return self.state_now, self.note, self.has_news() and self.newer, self.safety()
+            return self.state_now, self.note, self.has_news() and self.newer, self.safety(), self.easy()
+        if page == "Devices":
+            a = self.engine.app
+            return (self.trouble, a and a.place, a and a.live and a.device and a.device["id"], time.localtime()[:3],
+                    [(d["id"], d["seen"], d["ask"]) for d in self.engine.memory.devices])
         return (0 if self.own is None else self.own_round) if page == "Buttons" else None
 
     def show(self, spot=0.0):
@@ -505,7 +528,7 @@ class Window(ctk.CTk):
 
     def show_top(self):
         c, kind = self.look, self.state_now[0]
-        put(self.status, text={"starting": "Starting", "waiting": "Ready", "ask": "Waiting for you", "connected": "iPad connected",
+        put(self.status, text={"starting": "Starting", "waiting": "Ready", "ask": "Waiting for you", "connected": "Connected",
                                "locked": "Stopped"}.get(kind, "Not running"))
         tint = c.strong if kind in ("waiting", "ask", "connected") else c.soft
         cat = self.worn[1] == "Cat"
@@ -530,11 +553,11 @@ class Window(ctk.CTk):
     def paint_item(self, page, here):
         c, (stripe, item) = self.look, self.menu[page]
         put(stripe, fg_color=c.strong if here else c.side)
-        put(item, image=self.art(page.lower(), 20, c.strong if here else c.soft), text_color=c.text if here else c.soft,
+        put(item, image=self.art("ipad" if page == "Devices" else page.lower(), 20, c.strong if here else c.soft), text_color=c.text if here else c.soft,
             fg_color=c.here if here else "transparent")
 
     def go(self, page):
-        self.where, self.own, self.picked = page, None, None
+        self.where, self.own, self.picked, self.trouble = page, None, None, ""
         self.draw()
 
     def stop_ipad(self):
@@ -611,13 +634,13 @@ class Window(ctk.CTk):
         ctk.CTkLabel(paper, text="", image=ctk.CTkImage(image, size=(168, 168))).pack(padx=16, pady=16)
         words = ctk.CTkFrame(card, fg_color="transparent")
         words.pack(side="left", fill="x", expand=True, padx=(6, 18))
-        self.flow(words, "Connect your iPad", 24, True)
-        self.flow(words, "Point the iPad camera at the code." if safe == "LaPad" else
-                  "Point the iPad camera at the code, or type this in Safari.", 14, color=c.soft, pady=(2, 10))
+        self.flow(words, "Connect your iPad or phone", 24, True)
+        self.flow(words, "Point its camera at the code." if safe == "LaPad" else
+                  "Point its camera at the code, or type this in its browser.", 14, color=c.soft, pady=(2, 10))
         row = ctk.CTkFrame(words, fg_color="transparent")
         row.pack(fill="x")
         # with LaPad's own encryption the address alone is not enough, because the iPad has to know the certificate
-        for title, value, size, color in ((("If LaPad is still open on the iPad, type", f"{code[:3]} {code[3:]}", 34, c.strong),)
+        for title, value, size, color in ((("If LaPad is still open there, type", f"{code[:3]} {code[3:]}", 34, c.strong),)
                                           if safe == "LaPad" else
                                           (("Address", url.removeprefix("http://"), 19, c.text),
                                            ("Code", f"{code[:3]} {code[3:]}", 34, c.strong))):
@@ -625,15 +648,24 @@ class Window(ctk.CTk):
             part.pack(side="left", anchor="n", padx=(0, 30))
             self.text(part, title, 13, color=c.soft, height=20).pack(anchor="w")
             self.text(part, value, size, True, color, height=42).pack(anchor="w")
+        if self.easy():
+            self.flow(words, "A remembered device doesn't need the code. Just open LaPad on it.", 14, color=c.soft, pady=(8, 0))
         if self.note:
             self.flow(words, self.note, 14, True, c.strong, pady=(8, 0))
 
-    def now_ask(self, who, back, reply, end):
-        inside = self.message("Let this iPad back in?" if back else "Let this iPad in?",
+    def now_ask(self, who, back, may, reply, end):
+        inside = self.message("Let this device back in?" if back else "Let this device in?",
                               f"A device at {who} {'was connected before' if back else 'has the right code'}. It will see and control this laptop.")
         self.flow(inside, "Only allow it if you are connecting right now.", 15, True, pady=(0, 16))
         yes = self.button(inside, "Allow", lambda: self.answer(reply, True), height=54)
         yes.pack(fill="x", pady=(0, 10))
+        if may:
+            keep = self.button(inside, "Allow and remember this device", lambda: self.answer(reply, "remember"), False, height=54)
+            keep.pack(fill="x")
+            self.flow(inside, "It then connects without a code, also on other days. Only for a device of your own.", 13,
+                      color=self.look.soft, pady=(4, 10))
+            keep.configure(state="disabled")
+            self.after(700, lambda: keep.winfo_exists() and keep.configure(state="normal"))
         self.button(inside, "Don't allow", lambda: self.answer(reply, False), False, height=54).pack(fill="x")
         left = self.text(inside, "", 14, color=self.look.soft)
         left.pack(anchor="w", pady=(12, 0))
@@ -656,8 +688,8 @@ class Window(ctk.CTk):
         ctk.CTkLabel(card, text="", image=self.art("logo", 112)).pack(side="left", padx=18, pady=18)
         words = ctk.CTkFrame(card, fg_color="transparent")
         words.pack(side="left", fill="x", expand=True, padx=(4, 18))
-        self.flow(words, "Your iPad is connected", 24, True)
-        self.flow(words, "It can see and control this laptop. You can minimize this window, but closing it disconnects the iPad.",
+        self.flow(words, "You're connected", 24, True)
+        self.flow(words, "Your device can see and control this laptop. You can minimize this window, but closing it disconnects you.",
                   14, color=self.look.soft, pady=(2, 12))
         self.button(words, "Disconnect", self.stop_ipad, height=42, width=140).pack(anchor="w")
 
@@ -679,12 +711,12 @@ class Window(ctk.CTk):
         pencil = {"Mouse": ("Mouse", "Best for games"), "Pen with pressure": ("Pen", "With pressure"),
                   "Extra steady pen": ("Steady pen", "With pressure")}
         now = {"Picture": lambda: (self.settings["picture"], f"Up to {self.engine.options.width} wide"),
-               "Pencil": lambda: pencil[self.settings["pencil"]]}
+               "Pen": lambda: pencil[self.settings["pencil"]]}
         for i, (picture, title, value, more) in enumerate((
-                ("ipad", "iPad", "Connected" if connected else "Not connected", self.state_now[1] if connected else "Waiting for a scan"),
+                ("ipad", "Device", "Connected" if connected else "Not connected", self.state_now[1] if connected else "Waiting for a scan"),
                 ("lock", "Connection", *self.safety()),
                 ("picture", "Picture", *now["Picture"]()),
-                ("drawing", "Pencil", *now["Pencil"]()))):
+                ("drawing", "Pen", *now["Pen"]()))):
             row.grid_columnconfigure(i, weight=1, uniform="card")
             card = self.card(row)
             card.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 5, 0 if i == 3 else 5))
@@ -700,7 +732,7 @@ class Window(ctk.CTk):
     def switches(self, encryption):
         """Changing the encryption starts the server again, so that one is only offered while nobody is connected."""
         c, get = self.look, self.settings.get
-        lock = (("lock", "Encryption", "Turn off only for an iPad older than iPadOS 26.4, or without internet",
+        lock = (("lock", "Encryption", "Turn off only for older iPads and iPhones, or without internet",
                  lambda: get("connection") == "Encrypted", "connection", "Encrypted", "Not encrypted"),)
         grid = ctk.CTkFrame(self.box(self.page, "Quick switches"), fg_color="transparent")
         grid.pack(fill="x", padx=13, pady=(0, 13))
@@ -734,6 +766,43 @@ class Window(ctk.CTk):
         if bool(switch.get()) != on:
             switch.select() if on else switch.deselect()
 
+    # the devices that need no code
+    def show_devices(self):
+        self.heading("Devices", "These connect without a code, whenever LaPad is open on this laptop.")
+        devices = sorted(self.engine.memory.devices, key=lambda d: -d["seen"])
+        if self.trouble:
+            self.flow(self.page, self.trouble, 14, True, self.look.strong, pady=(0, 12))
+        if self.engine.app and self.engine.app.place is None:
+            self.message("Not while it isn't encrypted", "Someone on the Wi-Fi could copy what a remembered device uses to get in. "
+                         "Turn on Encryption on the Dashboard, or use Tailscale.")
+        elif not devices:
+            self.message("No remembered devices", "Scan the code with your device, then click Allow and remember this device.")
+        here = self.engine.app and self.engine.app.live and self.engine.app.device
+        for device in devices:
+            card = self.top_card()
+            self.badge(card, "ipad", device is here).pack(side="left", padx=(16, 12), pady=12)
+            self.button(card, "Forget", lambda d=device: self.forget(d["id"]), False, height=38, width=90).pack(side="right", padx=(8, 16))
+            words = ctk.CTkFrame(card, fg_color="transparent")
+            words.pack(side="left", fill="x", expand=True, pady=10)
+            self.flow(words, device["kind"] + (" with Tailscale" if device["place"] else ""), 15, True)
+            self.flow(words, f"Remembered {self.day(device['added'])}. " + ("Connected now." if device is here else
+                      f"Last here {self.day(device['seen'])}.") + (" Asks you first next time." if device["ask"] else ""),
+                      13, color=self.look.soft)
+        if len(devices) > 1:
+            self.button(self.page, "Forget all", lambda: self.forget(None), False, height=40, width=120).pack(anchor="w", pady=(0, 12))
+        if devices:
+            self.flow(self.page, f"Lost a device, or gave it away? Forget it here. LaPad also forgets a device that wasn't here for "
+                      f"{memory.DAYS} days. Clicking Disconnect makes LaPad ask you before that device can come back.", 13, color=self.look.soft)
+
+    @staticmethod
+    def day(stamp):
+        then = time.localtime(stamp)
+        return "today" if then[:3] == time.localtime()[:3] else f"{then.tm_mday} {time.strftime('%B', then)}"
+
+    def forget(self, name):
+        self.trouble = ""
+        self.engine.do(self.engine.forget(name))
+
     # the other pages
     def choices(self, title, key, words=""):
         card = self.box(self.page, title)
@@ -752,13 +821,13 @@ class Window(ctk.CTk):
         put(button, fg_color=fill, text_color=words, hover_color=over)
 
     def show_drawing(self):
-        self.heading("Drawing", "How the Apple Pencil and the picture on the iPad work.")
-        self.choices("Apple Pencil works as a", "pencil")
-        self.choices("Picture on the iPad", "picture")
-        self.choices("The hand you draw with", "hand", "Left moves the buttons on the iPad to the other side, so your hand doesn't cover them.")
+        self.heading("Drawing", "How your Pencil or pen and the picture work.")
+        self.choices("Your Pencil or pen works as a", "pencil")
+        self.choices("Picture on your device", "picture")
+        self.choices("The hand you draw with", "hand", "Left moves the buttons on an iPad or tablet to the other side, so your hand doesn't cover them.")
 
     def show_appearance(self):
-        self.heading("Appearance", "The theme is for this window and the iPad.")
+        self.heading("Appearance", "The theme is for this window and your device.")
         self.themes()
         self.choices("Brightness of this window", "look")
         self.choices("Tell me when a new LaPad is out", "news", "LaPad asks GitHub when it opens and twice a day. It never downloads anything by itself.")
@@ -829,7 +898,7 @@ class Window(ctk.CTk):
     # the Buttons page
     def show_buttons(self):
         page, row = self.page, ctk.CTkFrame(self.page, fg_color="transparent")
-        self.heading("Buttons", "What the bar on the iPad shows. Each set has its own buttons.")
+        self.heading("Buttons", "What your iPad or phone shows. Each set has its own buttons.")
         row.pack(fill="x", pady=(0, 12))
         for name in lapad.SETS:
             button = self.button(row, name, lambda n=name: self.pick_set(n), name == self.set_now, height=40)
@@ -1009,11 +1078,12 @@ class Window(ctk.CTk):
     def show_help(self):
         self.heading("Help", f"You have LaPad {lapad.VERSION}.")
         for picture, title, words in (
-                ("wifi", "The iPad can't open the page", "Put both on the same Wi-Fi, and check that the iPad has internet and iPadOS 26.4 or newer. "
+                ("wifi", "It can't connect", "Put both on the same Wi-Fi, and check that your device has internet. An iPad or iPhone needs version 26.4 or newer. "
+                 "On Android, tap Allow if the browser asks to reach devices on your network. "
                  "If not, turn off Encryption on the Dashboard. If Windows asks about the firewall, allow Private networks."),
                 ("drawing", "Lines don't get thicker when I press", "Turn on Pen pressure, and use a brush that supports it. For games, turn it off."),
                 ("faster", "It feels slow", "Turn on Faster picture, and stay close to your Wi-Fi router."),
-                ("hand", "My hand clicks things", "Turn on Pencil only in the bar on the iPad."),
+                ("hand", "My hand clicks things", "Turn on the button with the pencil in the bar. It's called Pen only on phones."),
                 ("lock", "Stay safe", "Use home Wi-Fi only, and don't type passwords unless LaPad says it's encrypted.")):
             card = self.card(self.page)
             card.pack(fill="x", pady=(0, 10))
@@ -1033,12 +1103,25 @@ class Window(ctk.CTk):
             self.attributes("-topmost", False)
         self.draw()
 
-    def on_ask(self, who, back, reply):
-        self.become("ask", who, back, reply, time.monotonic() + lapad.ASK_SECONDS)
+    def on_ask(self, who, back, may, reply):
+        self.become("ask", who, back, may, reply, time.monotonic() + lapad.ASK_SECONDS)
         self.deiconify()
         self.attributes("-topmost", True)
         self.lift()
         self.bell()
+
+    def on_silent(self):
+        """A remembered device came in without a click here, so make sure that the person at the laptop notices."""
+        self.deiconify()
+        self.lift()
+        self.bell()
+
+    def on_devices(self):
+        if self.where == "Devices":
+            self.draw()
+
+    def on_unsaved(self):
+        self.trouble = "LaPad couldn't save this. The device may be remembered again after you close LaPad, so try again."
 
     def on_news(self, version):
         self.newer = version
@@ -1055,7 +1138,7 @@ class Window(ctk.CTk):
         try:
             while True:
                 kind, *rest = self.engine.events.get_nowait()
-                if kind in ("ask", "note", "news"):
+                if kind in ("ask", "note", "news", "silent", "devices", "unsaved"):
                     getattr(self, "on_" + kind)(*rest)
                 else:
                     self.become(kind, *rest)

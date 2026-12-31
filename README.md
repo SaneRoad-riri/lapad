@@ -10,13 +10,14 @@
   <a href="#how-it-works">How it works</a>
 </p>
 
-LaPad shows your laptop's screen on your iPad and lets you draw, click, scroll and type on it. The iPad opens it in Safari, so there is no app to install there.
+LaPad shows your laptop's screen on your iPad, phone or Android tablet and lets you draw, click, scroll and type on it. It opens in the browser, so there is no app to install there.
 
-- **Draw** in your laptop's own apps with Apple Pencil, with pressure on Windows
-- **Type** on the laptop from the iPad's keyboard
+- **Draw** in your laptop's own apps with Apple Pencil or another pen, with pressure on Windows
+- **Type** on the laptop from the iPad's or phone's keyboard
+- **Use your phone** as a board of big buttons, or hold it sideways to play with both thumbs
 - **Add a second screen** by using the iPad as an extra monitor on Windows
 - **Connect** by scanning a code, then clicking Allow on the laptop
-- **Make it yours** with eight themes, even one with a cat, for the laptop window and the iPad
+- **Make it yours** with eight themes, even one with a cat, for the laptop window and your device
 
 > [!WARNING]
 > **Whoever is connected can see and control your laptop.** The connection is encrypted unless you turn that off. Use it on home Wi-Fi only, and read [Safety](#safety) first.
@@ -33,7 +34,7 @@ LaPad shows your laptop's screen on your iPad and lets you draw, click, scroll a
 
 LaPad is now on your desktop and in the Start menu. The files aren't signed, so Windows may show a warning. If the firewall asks, allow **Private networks** only.
 
-LaPad says so on its Dashboard when a new version is out. To update, run `install-windows.bat` from the new version. To remove LaPad, delete its icons and the folder `%LOCALAPPDATA%\LaPad`.
+LaPad says so on its Dashboard when a new version is out. To update, run `install-windows.bat` from the new version. To remove LaPad, delete its icons and the folders `%LOCALAPPDATA%\LaPad` and `%APPDATA%\LaPad`, which has your settings and remembered devices.
 
 ### Mac (not tested yet)
 
@@ -45,15 +46,25 @@ LaPad says so on its Dashboard when a new version is out. To update, run `instal
 
 <img src="docs/window.png" width="560" alt="The LaPad window on the laptop, with a QR code to scan, a six-digit code and quick switches">
 
-1. Put the iPad on the same Wi-Fi and open LaPad on the laptop. The iPad needs iPadOS 26.4 or newer and internet.
-2. Scan the code with the iPad camera.
+1. Put your iPad, phone or tablet on the same Wi-Fi and open LaPad on the laptop. It needs internet, and an iPad or iPhone needs version 26.4 or newer.
+2. Scan the code with its camera.
 3. On the laptop, click **Allow**. In the Terminal version, type `y` and press Enter.
 
 **Switched tabs or apps?** Go back to LaPad on the iPad and it connects again by itself, for up to 30 minutes. If LaPad says **Not encrypted**, you also click **Allow** on the laptop again. After that, or once you close LaPad or click **Disconnect** on the laptop, use the new code. If LaPad is still open on the iPad, you can type the six digits there instead of scanning.
 
+**Your own device?** Click **Allow and remember this device** instead of **Allow**. From then on, open LaPad on your laptop, then on the device, and it connects without a code or a click, also on other days. This works only while the connection is encrypted, by LaPad or by Tailscale.
+
+- Open LaPad from its Home Screen icon and remember it there. Safari and the icon count as two devices, and Safari may forget websites you haven't used for a week.
+- **Devices** in the LaPad window lists what it remembers, with a **Forget** button. A device that isn't used for 30 days is forgotten too.
+- After **Disconnect** on the laptop, LaPad asks you before that device can come back.
+- A device remembers one laptop, the last one that chose to remember it.
+- If it can't find your laptop on another Wi-Fi, scan the code once. You don't need to click Allow.
+
 **Older iPad, or no internet?** Turn off **Encryption** on LaPad's Dashboard, and read [Safety](#safety) first. You can then also type the address into Safari.
 
-**To hide Safari's bars,** tap **Share**, then **Add to Home Screen**, and open LaPad from its icon. Tap **Scan the code on your laptop** there and allow the camera.
+**On Android,** Chrome asks if the page may reach devices on your network. Tap **Allow**, because that is how it finds your laptop. If you tapped Block, change it in the browser's settings for this page.
+
+**To hide the browser's bars** on an iPad or iPhone, tap **Share**, then **Add to Home Screen**, and open LaPad from its icon. Tap **Scan the code on your laptop** there and allow the camera. On Android, tap the full screen button next to the arrow that hides the buttons.
 
 ## Use it
 
@@ -69,17 +80,23 @@ LaPad says so on its Dashboard when a new version is out. To update, run `instal
 | **Arrow at the end of the bar** | Hides the buttons. Tap it again to bring them back. |
 | **Smooth, A bit slow, Slow** | How quickly the laptop answers right now. With more than one screen, it is only a green, yellow or red dot. |
 
+### On a phone
+
+Held upright, the picture is at the top and the buttons are below it, with their names. Held sideways, the buttons are left and right of the picture, under your thumbs. W, A, S, D and the arrows stand as on a keyboard, if the set has all four.
+
+The phone uses the same buttons that you choose for the iPad. Spread two fingers to zoom in before you tap something small.
+
 ### Choose your own buttons
 
-Open **Buttons** in the LaPad window on the laptop. Each set holds up to 12 buttons. Click a ready-made one to add it, or **Make my own** and press the keys you want. Changes show up on the iPad right away.
+Open **Buttons** in the LaPad window on the laptop. Each set holds up to 12 buttons. Click a ready-made one to add it, or **Make my own** and press the keys you want. Changes show up on your device right away.
 
 The drawing buttons use the shortcuts of Paint.NET. Other apps may use different keys for some of them, such as the brush size.
 
 ### Themes and left-handed layout
 
-Pick a theme under **Appearance**. The iPad changes with it, also while it is connected. It stays dark there, so that the picture of your laptop stands out.
+Pick a theme under **Appearance**. Your device changes with it, also while it is connected. It stays dark there, so that the picture of your laptop stands out.
 
-Draw with your left hand? Under **Drawing**, set **The hand you draw with** to **Left**. The bar on the iPad is then mirrored, so your hand doesn't cover the buttons you use most.
+Draw with your left hand? Under **Drawing**, set **The hand you draw with** to **Left**. The bar on an iPad or tablet is then mirrored, so your hand doesn't cover the buttons you use most. Phones stay as they are.
 
 ### Pencil pressure (Windows)
 
@@ -117,7 +134,7 @@ On Windows, double-click `start-windows.bat` for a plain text version. These opt
 | --- | --- |
 | `--pressure` | The Pencil works as a pen with pressure. `--pressure 2` is extra steady. |
 | `--width 1280 --quality 55` | Smaller pictures, for slow Wi-Fi |
-| `--plain` | Doesn't encrypt, for an older iPad or without internet |
+| `--plain` | Doesn't encrypt, for an older iPad or iPhone, or without internet |
 | `--ip 100.x.y.z` | Uses this address, for example the one from Tailscale |
 
 `tools\build-windows.bat` makes a version for laptops without Python. With [Inno Setup 6](https://jrsoftware.org/isdl.php) on your PATH, it makes an installer too. That version isn't signed, so Windows warns about it.
@@ -137,7 +154,7 @@ Whoever is connected can see the laptop, control it, and type on it.
 
 ### How the encryption works
 
-The iPad opens LaPad's page from GitHub over https. That page connects straight to your laptop with [WebTransport](https://developer.mozilla.org/docs/Web/API/WebTransport_API), which uses TLS 1.3. The laptop makes a new certificate each time LaPad starts, the QR code holds its fingerprint, and the iPad accepts no other. Your screen and what you type never go through GitHub.
+The iPad opens LaPad's page from GitHub over https. That page connects straight to your laptop with [WebTransport](https://developer.mozilla.org/docs/Web/API/WebTransport_API), which uses TLS 1.3. The laptop makes a new certificate each time LaPad starts, or once a week if it remembers a device. The QR code holds its fingerprint, and the iPad accepts no other. Your screen and what you type never go through GitHub.
 
 - **It protects against** someone on your Wi-Fi reading the connection, changing it, or pretending to be your laptop.
 - **It doesn't protect against** someone who is let in with Allow, someone who takes a picture of the code and is let in, or bad software on the laptop or iPad. People on the Wi-Fi can still see that the two devices are connected and how much they send.
@@ -156,6 +173,8 @@ LaPad uses [Tailscale](https://tailscale.com) by itself if the laptop has it. Ev
 ### What LaPad does to protect you
 
 - Every code works once, and every new device needs a yes on the laptop.
+- A device is remembered only if you choose it. It gets a secret of its own, which it sends only over the encrypted connection. The laptop keeps only a fingerprint (a hash) of that secret, in a file that Windows encrypts for your account. **Anyone who can unlock a remembered device can use your laptop while LaPad is open,** so remember only your own, and forget it under **Devices** if you lose it.
+- Without encryption, no device is remembered, because someone on the Wi-Fi could copy the secret.
 - An iPad you allowed can come back without asking for 30 minutes after it leaves, only in the same tab and only while encrypted. **Disconnect** on the laptop ends that at once.
 - Only one device can be connected at a time.
 - After 5 wrong codes it makes a new one, and after 15 it stops taking connections.
@@ -174,9 +193,11 @@ LaPad uses [Tailscale](https://tailscale.com) by itself if the laptop has it. Ev
 | Line smoothing, new in 1.5 | Still being tested |
 | Fingers, the button bar and resting your hand | Still being tested |
 | Typing from the iPad | Still being tested |
+| Phones and Android, new in 1.9 | Works in Chrome with simulated phones. Not tried on a real phone or Android tablet yet |
 | Encryption, new in 1.7 | Works in Chrome with a simulated Windows. Not tried on a real laptop and iPad yet |
 | Connecting again by itself, new in 1.8 | Works in Chrome. Not tried on a real iPad yet |
 | Themes, left-handed layout and the update notice, new in 1.8 | Works in Chrome with a simulated laptop. Not tried on a real laptop and iPad yet |
+| Remembering a device, new in 1.9 | Works in Chrome with a simulated laptop. Not tried on a real laptop and iPad yet |
 | Mac | Not tested yet |
 | Sound | Not in this version |
 
@@ -194,7 +215,8 @@ The laptop runs a small Python server. It takes pictures of the screen, packs th
 | --- | --- |
 | `lapad.py` | The server, screen pictures, and mouse, pen and keyboard input |
 | `secure.py` | The encrypted connection |
-| `ipad.html` | The page the iPad opens, in plain HTML, CSS and JavaScript |
+| `memory.py` | The remembered devices |
+| `ipad.html` | The page that iPads, phones and tablets open, in plain HTML, CSS and JavaScript |
 | `window.py` | The Windows app, made with CustomTkinter |
 | `tools/` | Builds the Windows installer |
 

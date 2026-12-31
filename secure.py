@@ -1,8 +1,8 @@
 """The encrypted connection. The iPad opens LaPad's page from GitHub over https, and that page connects straight to
 this laptop with WebTransport, which is QUIC with TLS 1.3.
 
-The laptop makes a new certificate each time LaPad starts. Its fingerprint is in the QR code, and the iPad accepts no
-other certificate, so nobody on the Wi-Fi can read the connection or pretend to be the laptop. The picture and the
+The laptop makes a new certificate each time LaPad starts, or once a week if it remembers a device, see memory.py. Its
+fingerprint is in the QR code, and the iPad accepts no other certificate, so nobody on the Wi-Fi can read the connection or pretend to be the laptop. The picture and the
 Pencil never pass through GitHub, and what is in the QR code is not sent there.
 """
 import asyncio, base64, datetime, hashlib, json, struct, sys
@@ -26,20 +26,39 @@ HEARTBEAT = 5       # seconds between checks that the iPad is still there
 
 
 class Certificate:
-    """Made on this laptop and kept only in memory. Browsers want it to be valid for at most 14 days."""
+    """Made on this laptop. Browsers want it to be valid for at most 14 days. One that is made for later has
+    the moment it is to be used from in made."""
 
-    def __init__(self):
+    def __init__(self, made=None, saved=None):
+        if saved:
+            self.key = serialization.load_pem_private_key(saved["key"].encode(), None)
+            self.cert = x509.load_pem_x509_certificate(saved["cert"].encode())
+            self.made = self.cert.not_valid_before_utc + datetime.timedelta(days=2)
+        else:
+            self._make(made or datetime.datetime.now(datetime.timezone.utc))
+        self.ends = self.made + datetime.timedelta(days=11)
+        print_ = hashlib.sha256(self.cert.public_bytes(serialization.Encoding.DER)).digest()
+        self.fingerprint = base64.urlsafe_b64encode(print_).decode().rstrip("=")
+
+    def _make(self, made):
         self.key = ec.generate_private_key(ec.SECP256R1())
         name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "LaPad")])
-        self.made = datetime.datetime.now(datetime.timezone.utc)
+        self.made = made.replace(microsecond=0)
         day = datetime.timedelta(days=1)  # room on both sides, in case a clock is wrong
         self.cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(self.key.public_key())
                      .serial_number(x509.random_serial_number())
                      .not_valid_before(self.made - 2 * day).not_valid_after(self.made + 11 * day)
                      .add_extension(x509.SubjectAlternativeName([x509.DNSName("lapad.invalid")]), False)
                      .sign(self.key, hashes.SHA256()))
-        print_ = hashlib.sha256(self.cert.public_bytes(serialization.Encoding.DER)).digest()
-        self.fingerprint = base64.urlsafe_b64encode(print_).decode().rstrip("=")
+
+    def following(self):
+        """The one to use a week later."""
+        return Certificate(self.made + datetime.timedelta(days=7))
+
+    def saved(self):
+        text = serialization.Encoding.PEM
+        return {"cert": self.cert.public_bytes(text).decode(),
+                "key": self.key.private_bytes(text, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()}
 
     @property
     def old(self):

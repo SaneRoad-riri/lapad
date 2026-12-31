@@ -22,7 +22,7 @@ from pynput import keyboard, mouse
 
 import secure
 
-VERSION = "1.8.0"  # tools/lapad.iss has it too
+VERSION = "1.9.0"  # tools/lapad.iss has it too
 PAGE = Path(__file__).with_name("ipad.html")
 ICON = Path(__file__).with_name("art") / "logo.png"
 ASK_SECONDS = 30   # how long the laptop has to answer
@@ -582,24 +582,24 @@ class Terminal:
 
     def waiting(self, app):
         if app.certificate:  # the address alone is not enough, because the iPad has to know the certificate
-            print(f"\n  Scan this with the iPad camera. To connect again on a page that is still open, type {app.code}.\n")
+            print(f"\n  Scan this with the camera of your iPad or phone. To connect again on a page that is still open, type {app.code}.\n")
         else:
-            print(f"\n  On your iPad, open:  {app.url}\n  Code:                {app.code}\n")
+            print(f"\n  On your device, open:  {app.url}\n  Code:                  {app.code}\n")
         try:
             import qrcode
             q = qrcode.QRCode(border=2)
             q.add_data(app.link)
             q.print_ascii(invert=True)
             if not app.certificate:
-                print("  Or scan this with the iPad camera.")
+                print("  Or scan this with its camera.")
         except Exception:
             print(f"  {app.link}" if app.certificate else "")
         print(f"  Encrypted with {app.safe}." if app.safe else
               "  NOT ENCRYPTED: use your home Wi-Fi only. See Safety in README.md.")
         print("  Press Ctrl+C here to stop.\n", flush=True)
 
-    def connected(self, who):
-        print("iPad connected.", flush=True)
+    def connected(self, who, silent=False):
+        print("Connected.", flush=True)
 
     def note(self, text):
         print(f"\n  {text}", flush=True)
@@ -608,7 +608,7 @@ class Terminal:
         print("\n  Too many wrong codes. Someone may be guessing, so this program has closed.", flush=True)
         os._exit(1)
 
-    async def allow(self, who, back=False, seconds=ASK_SECONDS):
+    async def allow(self, who, back=False, may=False, seconds=ASK_SECONDS):
         while not self.lines.empty():
             self.lines.get()  # an old key press must not count as a yes
         print(f"\a\n  {who} {'was connected before' if back else 'has the right code'}. Let it see and control this laptop?")
@@ -623,13 +623,14 @@ class Terminal:
 
 
 class App:
-    def __init__(self, screen, url, fps, private, laptop, pressure=0, certificate=None):
+    def __init__(self, screen, url, fps, private, laptop, pressure=0, certificate=None, memory=None):
         self.certificate, self.renewed = certificate, lambda certificate: None  # only with LaPad's own encryption
         self.pressure = pressure  # 0: the Pencil is a mouse, as games expect. 1: a pen. 2: an extra steady pen
         self.screen, self.url, self.fps, self.private, self.laptop = screen, url, fps, private, laptop
         self.buttons, self.look = tidy_buttons(), {}  # look: the theme and the hand, as the iPad page wants them
         self.busy, self.waiting, self.rounds, self.locked, self.live = False, 0, 0, False, None
         self.key, self.key_ends = "", 0.0  # lets the iPad that is or was connected come back
+        self.memory, self.device = memory, None  # the devices that may come back any day, and which of them has the key
         self.returning, self.closing = False, set()
         self.new_code()
 
@@ -651,9 +652,24 @@ class App:
 
     def new_code(self):
         self.code, self.wrong = f"{secrets.randbelow(10**6):06d}", 0
-        if self.certificate and self.certificate.old:
-            self.certificate = secure.Certificate()
-            self.renewed(self.certificate)
+        self.freshen()
+
+    def freshen(self):
+        """Move on to a new certificate when it is time. Tells if it did."""
+        if not self.certificate:
+            return False
+        planned = self.memory.certificate() if self.memory else None
+        if planned is self.certificate or not planned and not self.certificate.old:
+            return False
+        self.certificate = planned or secure.Certificate()
+        self.renewed(self.certificate)
+        return True
+
+    @property
+    def place(self):
+        """What a remembered device is tied to, besides its secret. None: without encryption nothing is remembered,
+        because somebody on the Wi-Fi could read the secret and use it."""
+        return "" if self.certificate else self.url if self.private else None
 
     def announce(self):
         self.laptop.waiting(self)
@@ -664,11 +680,28 @@ class App:
         self.new_code()
         self.announce()
 
-    async def disconnect(self):
-        """The person at the laptop wants the iPad gone, so it may not come back by itself."""
+    async def disconnect(self, closing=False):
+        """The person at the laptop wants the iPad gone, so it may not come back by itself. A remembered device
+        doesn't need a code, but this makes the laptop ask before it lets it in again. Closing LaPad doesn't."""
         self.key = ""
-        if self.live:
+        if self.live and self.device:
+            if not closing:
+                self.memory.ask_next(self.device)
+            await self.refuse(self.live, "LaPad stopped on the laptop. Once it is open there again, tap Reconnect." if closing else
+                              "Disconnected on the laptop. If you reconnect, it asks there first.", keep=True, wait=not closing)
+        elif self.live:
             await self.refuse(self.live, "Disconnected on the laptop. Use the code it shows now to connect again.")
+
+    async def forget(self, name=None):
+        """The person at the laptop wants one device, or all of them, to need a code again. One that is here has to go."""
+        here = self.device and name in (None, self.device["id"])
+        try:
+            self.memory.forget(name)
+        finally:
+            if here:
+                self.key, self.device = "", None
+                if self.live:
+                    await self.refuse(self.live, "The laptop forgot this device. Use the code it shows now to connect again.", forget=True)
 
     def knows(self, key):
         """Is this the iPad that is connected, or was until a moment ago? Its key is too long to guess."""
@@ -698,9 +731,9 @@ class App:
             except ConnectionError:
                 pass  # the iPad left
 
-    async def ask(self, ws, who, back):
+    async def ask(self, ws, who, back, may):
         """Wait for an answer on the laptop, or for the iPad to give up and leave."""
-        answer = asyncio.ensure_future(self.laptop.allow(who, back))
+        answer = asyncio.ensure_future(self.laptop.allow(who, back, may))
         left = asyncio.ensure_future(ws.receive())
         try:
             await asyncio.wait((answer, left), return_when=asyncio.FIRST_COMPLETED)
@@ -727,10 +760,11 @@ class App:
             self.announce()
         return False
 
-    async def refuse(self, ws, why, keep=False):
-        """keep tells the page that it may try again with the key it has."""
+    async def refuse(self, ws, why, keep=False, wait=False, forget=False):
+        """keep tells the page that it may try again with the key it has, wait that it may do so only when it is
+        tapped, and forget that this laptop doesn't remember it."""
         try:
-            await ws.send_json({"t": "no", "why": why, "keep": keep})
+            await ws.send_json({"t": "no", "why": why, "keep": keep, "wait": wait, "forget": forget})
         except ConnectionError:
             pass  # the iPad already left
         await ws.close()
@@ -768,49 +802,69 @@ class App:
             try:
                 hello = await ws.receive_json(timeout=10)
                 given, key = str(hello.get("code", ""))[:20], str(hello.get("key", ""))[:100]
+                mine, kind = str(hello.get("mine", ""))[:100], str(hello.get("kind", ""))[:20]
             except Exception:
                 await ws.close()
                 return ws
+            place, device = self.place, None
+            if self.private:  # Tailscale makes sure that an address can't be borrowed
+                place = who if is_tailscale(who) else None
+            if self.memory and not self.locked and place is not None:
+                device = self.memory.find(mine, place)
             back = not self.locked and self.knows(key)
-            if back:
+            if back or device and device is self.device:
                 await self.make_room()
             if self.busy:
-                return await self.refuse(ws, "The laptop is busy with another connection. Look at the laptop.", keep=back)
-            if key and not back:  # not a guess at the code, so it doesn't count as one
+                return await self.refuse(ws, "The laptop is busy with another connection. Look at the laptop.", keep=back or bool(device))
+            if mine and not device and not given:  # the secret is too long to guess, so this doesn't count as one either
+                await asyncio.sleep(1)
+                return await self.refuse(ws, "This laptop doesn't remember this device. Use the code it shows now.", forget=True)
+            if key and not back and not device:  # not a guess at the code, so it doesn't count as one
                 await asyncio.sleep(1)
                 return await self.refuse(ws, "It has been a while, or LaPad was closed. Use the code the laptop shows now.")
-            if not back and (self.locked or not self.guess(given)):
+            if not back and not device and (self.locked or not self.guess(given)):
                 await asyncio.sleep(1)
                 return await self.refuse(ws, "That code didn't match. Check the laptop.")
             self.busy = True
-            if not back:
-                self.new_code()  # each code works once
-                self.key = ""    # and whoever was here before needs a new one too
+            # a remembered device that comes in by itself is made visible, unless it was here a moment ago
+            silent = bool(device) and not (device is self.device and time.monotonic() < self.key_ends)
+            if device and device is not self.device:
+                self.key = ""        # whoever was here before needs a new one
+            elif not back and not device:
+                self.new_code()      # each code works once
+                self.key = ""
+                self.device = None
             try:
                 # Without encryption somebody on the Wi-Fi could have seen the key, so the laptop still has to say yes
-                allowed = back and bool(self.safe) or await self.ask(ws, who, back)
+                easy = back and bool(self.safe) or device and not device["ask"]
+                may = bool(self.memory) and place is not None and not back and not device
+                allowed = easy or await self.ask(ws, who, back or bool(device), may)
             except BaseException:
                 self.busy = False
                 raise
+            if device and device not in self.memory.devices:
+                allowed = False  # forgotten while the laptop was asking
             if not allowed or ws.closed:
                 self.busy, self.key = False, "" if not allowed and not ws.closed else self.key
                 self.announce()
-                self.laptop.note("The iPad was not connected.")
-                return await self.refuse(ws, "The laptop didn't allow it. Use the new code to try again.")
+                self.laptop.note("The device was not connected.")
+                return await self.refuse(ws, "The laptop didn't allow it. Use the new code to try again." if not device else
+                                         "The laptop didn't allow it.", keep=bool(device), wait=bool(device))
         finally:
             self.waiting -= 1
         self.rounds, self.live = 0, ws
         self.key = self.key or secrets.token_urlsafe(32)
-        self.laptop.connected(who)
+        known = self.remember(may and allowed == "remember", device, kind, place)
+        self.laptop.connected(who, silent and bool(easy))
         hands = sender = keeper = None
-        why = "The iPad left. It connects again by itself when you go back to it." if self.safe else \
-            "The iPad left. When you go back to it, just click Allow here."
+        why = "Your device left. It connects again by itself when you go back to it." if self.safe else \
+            "Your device left. When you go back to it, just click Allow here."
         try:
             self.screen.part = self.screen.FULL
             hands = Hands(await self.screen.area(), self)
             room = asyncio.Semaphore(IN_FLIGHT)
             await ws.send_json({"t": "ok", "screens": self.screen.count, "private": bool(self.safe),
-                                "buttons": button_faces(self.buttons), "look": self.look, "key": self.key})
+                                "buttons": button_faces(self.buttons), "look": self.look, "key": self.key, "mine": known})
             sender = asyncio.create_task(self.send(ws, room))
             keeper = asyncio.create_task(hands.keep())
             touched, jobs = time.monotonic(), deque()
@@ -838,8 +892,8 @@ class App:
                 except (ValueError, KeyError, TypeError, AttributeError, ConnectionError):
                     pass
                 if time.monotonic() - touched > IDLE:
-                    why, self.key = "Disconnected, because nobody touched the iPad for a while.", ""
-                    await self.refuse(ws, "Disconnected, because nobody touched the iPad for a while.")
+                    why, self.key = "Disconnected, because nobody touched the screen for a while.", ""
+                    await self.refuse(ws, "Disconnected, because nobody touched the screen for a while.", keep=bool(self.device), wait=True)
                     break
         finally:
             for task in (sender, keeper):
@@ -851,8 +905,25 @@ class App:
             self.busy, self.live, self.key_ends = False, None, time.monotonic() + AWAY
             if not self.returning:
                 self.announce()
-                self.laptop.note(why if self.key else "The iPad disconnected.")
+                self.laptop.note(why if self.key else "Your device disconnected.")
         return ws
+
+    def remember(self, new, device, kind, place):
+        """What a remembered device has to know for next time, or None for one that isn't remembered."""
+        secret = None
+        if new:
+            try:
+                device, secret = self.memory.add(kind, place, self.certificate)
+            except OSError:
+                self.laptop.note("This device can't be remembered, because LaPad couldn't save it.")
+        if not device:
+            return None
+        if not new:
+            self.memory.welcome(device, self.certificate)
+        self.device = device
+        known = {"at": self.url.split("//")[1], "name": f"{socket.gethostname()}.local",  # in case the address changes
+                 "prints": [c.fingerprint for c in self.memory.certificates] if self.certificate else []}
+        return known | ({"pass": secret} if secret else {})
 
     async def send(self, ws, room):
         first, due, packing = True, 0.0, set()
@@ -915,7 +986,7 @@ def is_tailscale(ip):
 
 
 def options():
-    p = argparse.ArgumentParser(description="Show and control this laptop from an iPad.")
+    p = argparse.ArgumentParser(description="Show and control this laptop from an iPad, a phone or a tablet.")
     p.add_argument("--screen", type=int, default=1, help="which monitor, starting at 1")
     p.add_argument("--fps", type=int, default=30, help="most pictures per second")
     p.add_argument("--width", type=int, default=1600, help="picture width; lower is faster")
@@ -923,13 +994,13 @@ def options():
     p.add_argument("--pressure", type=int, nargs="?", choices=(0, 1, 2), const=1, default=0,
                    help="the Pencil works as a pen with pressure (Windows); 2 is extra steady")
     p.add_argument("--plain", action="store_true",
-                   help="don't encrypt, for an iPad older than iPadOS 26.4 or without internet; home Wi-Fi only")
+                   help="don't encrypt, for an iPad or iPhone older than version 26.4, or without internet; home Wi-Fi only")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--ip", default=None, help="use this address if the printed one doesn't open")
     return p.parse_args()
 
 
-def build(a, laptop):
+def build(a, laptop, memory=None):
     """Everything the laptop side needs, from the options."""
     ip = a.ip or tailscale_ip() or lan_ip()
     try:
@@ -937,9 +1008,9 @@ def build(a, laptop):
             raise ValueError
     except ValueError:
         raise SystemExit("For safety this only runs on a private address, such as 192.168.1.5.")
-    certificate = None if a.plain or is_tailscale(ip) else secure.Certificate()
+    certificate = None if a.plain or is_tailscale(ip) else memory and memory.certificate() or secure.Certificate()
     app = App(Screen(a.screen, a.width, a.quality), f"{'https' if certificate else 'http'}://{ip}:{a.port}", max(1, a.fps),
-              is_tailscale(ip), laptop, a.pressure, certificate)
+              is_tailscale(ip), laptop, a.pressure, certificate, memory)
     return app, ip
 
 
@@ -949,6 +1020,7 @@ async def listen(app, ip, port):
         server = await secure.start(app, ip, port)
 
         async def stop():
+            await asyncio.sleep(0.2)  # so that the goodbye to the iPad arrives first
             server.close()
             await asyncio.sleep(0.05)  # until the port is free again
         return stop
