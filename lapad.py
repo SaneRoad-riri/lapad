@@ -3,7 +3,7 @@
 Run:  python lapad.py
 Then open the address it prints in Safari on the iPad (same Wi-Fi).
 """
-import argparse, asyncio, hmac, io, ipaddress, json, math, os, queue, secrets, socket, subprocess, sys, threading, time, unicodedata
+import argparse, asyncio, hmac, io, ipaddress, json, math, os, queue, secrets, socket, struct, subprocess, sys, threading, time, unicodedata
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -20,6 +20,8 @@ from aiohttp import WSMsgType, web
 from PIL import Image
 from pynput import keyboard, mouse
 
+import secure
+
 PAGE = Path(__file__).with_name("ipad.html")
 ICON = Path(__file__).with_name("art") / "logo.png"
 ASK_SECONDS = 30   # how long the laptop has to answer
@@ -33,22 +35,88 @@ PRESSURE_CURVE = 0.6  # iPads report normal writing as a light press; below 1 ma
 
 MAX_TEXT = 500     # letters, and also deletes, taken from one message
 
-# The iPad can type text and press these keys. No Windows key, Alt, or other shortcuts
+# The iPad can type text, press these keys, and press the buttons chosen on the laptop, and nothing else
 K = keyboard.Key
 KEYS = {"esc": K.esc, "enter": K.enter, "space": K.space, "tab": K.tab, "backspace": K.backspace,
-        "up": K.up, "down": K.down, "left": K.left, "right": K.right,
-        "undo": (K.cmd if sys.platform == "darwin" else K.ctrl, "z")}
+        "up": K.up, "down": K.down, "left": K.left, "right": K.right}
+
+# What a button may be made of: one of these, with or without Ctrl and Shift. No Windows key and no Alt, on purpose
+KEY = {**KEYS, "delete": K.delete, "home": K.home, "end": K.end, "pageup": K.page_up, "pagedown": K.page_down,
+       **{f"f{n}": getattr(K, f"f{n}") for n in range(1, 13)},
+       **{ch: ch for ch in "abcdefghijklmnopqrstuvwxyz0123456789[];',./\\`"}}
+# the + and - keys by their place on Windows, because on some keyboards the character needs Shift
+KEY |= {"plus": keyboard.KeyCode.from_vk(0xBB), "minus": keyboard.KeyCode.from_vk(0xBD)} if sys.platform == "win32" \
+    else {"plus": "=", "minus": "-"}
+HOLD = {"ctrl": K.cmd if sys.platform == "darwin" else K.ctrl, "shift": K.shift}
+
+MAX_BUTTONS, MAX_NAME = 12, 8  # in one set, and letters in a name
+
+# Ready-made buttons: name, keys, picture on the iPad page, and the group it stands in there.
+# The drawing ones are the shortcuts of Paint.NET, and most of them work in other drawing apps too
+READY = (("Undo", "ctrl+z", "undo", 1), ("Redo", "ctrl+y", "redo", 1),
+         ("Brush", "b", "brush", 2), ("Eraser", "e", "eraser", 2), ("Smaller", "[", "small", 2), ("Bigger", "]", "big", 2),
+         ("Fill", "f", "", 2), ("Colors", "x", "", 2),
+         ("Copy", "ctrl+c", "copy", 3), ("Paste", "ctrl+v", "paste", 3), ("Cut", "ctrl+x", "", 3), ("All", "ctrl+a", "", 3),
+         ("Zoom in", "ctrl+plus", "in", 4), ("Zoom out", "ctrl+minus", "out", 4), ("Save", "ctrl+s", "", 4),
+         ("Esc", "esc", "", 5), ("Enter", "enter", "", 5), ("Space", "space", "", 5), ("Shift", "shift", "", 5),
+         ("Ctrl", "ctrl", "", 5), ("Tab", "tab", "", 5), ("Delete", "delete", "", 5), ("Back", "backspace", "back", 5),
+         ("Left", "left", "left", 6), ("Up", "up", "up", 6), ("Down", "down", "down", 6), ("Right", "right", "rt", 6),
+         *((key.upper(), key, "", 7) for key in "wasdqerf"))
+SETS = {"Drawing": ("Undo", "Redo", "Brush", "Eraser", "Smaller", "Bigger", "Copy", "Paste", "Zoom in", "Zoom out"),
+        "Games": ("Esc", "Enter", "Space", "Left", "Up", "Down", "Right", "W", "A", "S", "D")}
+
+
+def tidy_keys(keys):
+    """The keys of a button in one fixed spelling, such as ctrl+shift+z, or None if a button may not press them."""
+    parts = str(keys).lower().split("+")
+    held, rest = [h for h in HOLD if h in parts], [p for p in parts if p not in HOLD]
+    if len(held) + len(rest) != len(parts) or len(rest) > 1 or rest and rest[0] not in KEY:
+        return None
+    if not rest and len(held) != 1 or "ctrl" in held and rest == ["esc"]:  # Ctrl+Esc opens the Start menu
+        return None
+    return "+".join(held + rest)
+
+
+def tidy_buttons(chosen=None):
+    """The sets of buttons as [name, keys], with everything left out that isn't allowed."""
+    sets = {name: [[n, k] for wanted in names for n, k, *_ in READY if n == wanted] for name, names in SETS.items()}
+    for name in sets:
+        given = chosen.get(name) if isinstance(chosen, dict) else None
+        if isinstance(given, list):
+            sets[name], used = [], set()
+            for one in given:
+                if not (isinstance(one, (list, tuple)) and len(one) == 2 and all(isinstance(i, str) for i in one)):
+                    continue
+                label, keys = "".join(ch for ch in one[0] if ch.isprintable()).strip()[:MAX_NAME], tidy_keys(one[1])
+                if label and keys and keys not in used and len(used) < MAX_BUTTONS:
+                    used.add(keys)
+                    sets[name].append([label, keys])
+    return sets
+
+
+def button_faces(sets):
+    """The same buttons as the iPad page draws them. One key on its own can be held down there."""
+    known = {(name, keys): (icon, group) for name, keys, icon, group in READY}
+    faces = {}
+    for name, buttons in sets.items():
+        faces[name] = []
+        for label, keys in buttons:
+            icon, group = known.get((label, keys), ("", 0))
+            faces[name].append({"name": label, "k": keys, "icon": icon, "group": group, "hold": "+" not in keys})
+    return faces
 
 
 class Screen:
     """Takes pictures of one monitor. mss must stay on one thread, so it gets its own.
     Another one packs them, so the next picture can be taken in the meantime."""
+    FULL = (0.0, 0.0, 1.0, 1.0)
 
     def __init__(self, index, width, quality):
         self.index, self.width, self.quality = index, width, quality
         self.pool, self.packer = ThreadPoolExecutor(1), ThreadPoolExecutor(1)
         self.grabber = None
         self.last = None
+        self.part = self.FULL  # left, top, width and height of what the iPad is zoomed in on
 
     def _open(self):
         self.grabber = self.grabber or getattr(mss, "MSS", mss.mss)()
@@ -61,25 +129,43 @@ class Screen:
     def _next(self):
         """Move to the next monitor and tell where it is."""
         self._open()
-        self.index, self.last = self.index % self.count + 1, None
+        self.index, self.last, self.part = self.index % self.count + 1, None, self.FULL
         return self._open()
 
     def _shot(self, force, due):
         # wait here and not in asyncio, whose naps on Windows can last 16 ms too long
         time.sleep(max(0, due - time.perf_counter()))
         area = self._open()
-        raw = self.grabber.grab(area)
-        if not force and raw.raw == self.last:
+        x, y, w, h = self._pixels(area["width"], area["height"])
+        raw = self.grabber.grab({"left": area["left"] + x, "top": area["top"] + y, "width": w, "height": h})
+        if not force and (x, y, raw.raw) == self.last:
             return None  # nothing moved, so send nothing
-        self.last = raw.raw
-        return raw
+        self.last = (x, y, raw.raw)
+        return raw, (x / area["width"], y / area["height"], w / area["width"], h / area["height"])
 
-    def _pack(self, raw):
+    def _pixels(self, width, height):
+        """The part the iPad is zoomed in on, in whole pixels. Taking only that part keeps small details sharp."""
+        x, y, w, h = self.part
+        left, top = min(int(x * width), width - 16), min(int(y * height), height - 16)
+        right, bottom = min(width, math.ceil((x + w) * width)), min(height, math.ceil((y + h) * height))
+        return left, top, max(16, right - left), max(16, bottom - top)
+
+    def zoom(self, x, y, w, h):
+        part = tuple(min(1.0, max(0.0, float(n))) for n in (x, y, w, h))
+        if all(map(math.isfinite, part)):
+            self.part = part
+
+    def _pack(self, shot):
+        raw, part = shot
         image = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
         if image.width > self.width:
             image = image.resize((self.width, round(image.height * self.width / image.width)), Image.BILINEAR)
         out = io.BytesIO()
-        image.save(out, "JPEG", quality=self.quality)
+        out.write(struct.pack(">4H", *(round(n * 65535) for n in part)))  # tells the iPad which part this is
+        if part[2] * part[3] < 0.5:  # few pixels, each shown large, so spend more on them
+            image.save(out, "JPEG", quality=max(self.quality, 85), subsampling=0)
+        else:
+            image.save(out, "JPEG", quality=self.quality)
         return out.getvalue()
 
     def run(self, fn, *args):
@@ -94,8 +180,8 @@ class Screen:
     async def shot(self, force=False, due=0.0):
         return await self.run(self._shot, force, due)
 
-    async def pack(self, raw):
-        return await asyncio.get_running_loop().run_in_executor(self.packer, self._pack, raw)
+    async def pack(self, shot):
+        return await asyncio.get_running_loop().run_in_executor(self.packer, self._pack, shot)
 
 
 def windows_mover():
@@ -140,8 +226,11 @@ class Steady:
     PAUSE = 0.0035           # seconds one point takes to send, so filling in never falls behind
     LANDING = 0.12           # seconds in which the pressure may only drop, because a landing Pencil hits harder than it draws
 
-    def __init__(self, level, x, y, pressure, tilt_x, tilt_y, stamp):
+    def __init__(self, level, x, y, pressure, tilt_x, tilt_y, stamp, zoom=1.0):
+        """While zoomed in, the same hand movement covers fewer pixels of the laptop, so distances count for more."""
         self.floor, self.gain = self.LEVELS[level]
+        self.gain, self.dot = self.gain * zoom, 6 / zoom
+        self.step, self.near = max(2, self.STEP / zoom), max(1, self.NEAR / zoom)
         self.time, self.speed = stamp / 1000, 0.0
         self.born, self.low, self.top = self.time, pressure, pressure
         self.goal = self.now = self.before = self.mid = self.sent = (x, y, pressure, tilt_x, tilt_y)
@@ -180,7 +269,7 @@ class Steady:
 
     def end(self):
         """The rest of the line, up to exactly where the Pencil was lifted."""
-        if self.far < 6 and self.time - self.born < 0.3:  # a dot, which is as big as the tap was firm
+        if self.far < self.dot and self.time - self.born < 0.3:  # a dot, which is as big as the tap was firm
             return [self.goal[:2] + (self.top,) + self.now[3:]]
         goal = self.goal[:2] + self.now[2:]
         points = self._curve(self.mid, self.now, goal, 12)
@@ -190,13 +279,13 @@ class Steady:
 
     def _curve(self, start, bend, stop, most):
         length = math.dist(start[:2], bend[:2]) + math.dist(bend[:2], stop[:2])
-        count = min(most, max(1, math.ceil(length / self.STEP)))
+        count = min(most, max(1, math.ceil(length / self.step)))
         points = []
         for i in range(1, count + 1):
             t = i / count
             point = self._mix(self._mix(start, bend, t), self._mix(bend, stop, t), t)
             # points closer than this only show the rounding to whole pixels
-            if math.dist(point[:2], self.sent[:2]) >= self.NEAR or abs(point[2] - self.sent[2]) > 0.03:
+            if math.dist(point[:2], self.sent[:2]) >= self.near or abs(point[2] - self.sent[2]) > 0.03:
                 points.append(point)
                 self.sent = point
         return points
@@ -257,9 +346,9 @@ class WindowsPen:
         pen.pressure = max(1, round(min(1, max(0, pressure)) ** PRESSURE_CURVE * 1024))
         pen.tilt_x, pen.tilt_y = (max(-90, min(90, round(t))) for t in (tilt_x, tilt_y))
 
-    def down(self, level, x, y, *feel):
+    def down(self, level, zoom, x, y, *feel):
         """Touch down. The level says how steady the line should be, and feel ends with the time in ms."""
-        self.level, self.landing = level, [(x, y, *feel)]
+        self.level, self.zoom, self.landing = level, zoom, [(x, y, *feel)]
         self._aim(x, y, *feel[:3])
         self.info.u.pen.pressure = 0
         return self._send(self.HOVER | self.UPDATE)  # arrive above the spot first, as a real pen does
@@ -270,7 +359,7 @@ class WindowsPen:
         points, self.landing = self.landing, None
         x, y, _, tilt_x, tilt_y, stamp = points[0]
         soft = 0.6 * min(p[2] for p in points)  # the line then grows to its real width
-        self.line = Steady(self.level, x, y, soft, tilt_x, tilt_y, stamp)
+        self.line = Steady(self.level, x, y, soft, tilt_x, tilt_y, stamp, self.zoom)
         self.line.top = self.line.low = points[0][2]
         self._aim(x, y, soft, tilt_x, tilt_y)
         self.touching = self._send(self.HOVER | self.TOUCH | self.DOWN)
@@ -347,6 +436,7 @@ class Hands:
     def __init__(self, area, app):
         self.area, self.mouse, self.keys, self.held = area, mouse.Controller(), keyboard.Controller(), None
         self.thread = ThreadPoolExecutor(1)
+        self.down = {}  # buttons held on the iPad, and since when
         self.app, self.pen = app, None  # the pen is made the first time it is needed
         self.real_move = windows_mover() if sys.platform == "win32" else None
         self.type_char = windows_typer() if sys.platform == "win32" else self.keys.type
@@ -368,14 +458,14 @@ class Hands:
         if not (self.real_move and self.real_move(x, y)):
             self.mouse.position = (x, y)
 
-    def pen_down(self, x, y, feel):
+    def pen_down(self, x, y, feel, zoom):
         """Start a stroke with pressure. If Windows can't, the answer is False and the mouse does it instead."""
         if self.pen is None:
             try:
                 self.pen = WindowsPen()
             except (AttributeError, OSError):
                 self.pen = False
-        return bool(self.pen) and self.pen.down(self.app.pressure, *self.spot(x, y), *feel)
+        return bool(self.pen) and self.pen.down(self.app.pressure, zoom, *self.spot(x, y), *feel)
 
     def release(self):
         held, self.held = self.held, None
@@ -385,8 +475,10 @@ class Hands:
             self.mouse.release(held)
 
     def close(self):
-        """Never leave the button or the pen stuck down."""
+        """Never leave the mouse, a key or the pen stuck down."""
         self.release()
+        for keys in list(self.down):
+            self.let_go(keys)
         if self.pen:
             self.pen.close()
 
@@ -410,6 +502,31 @@ class Hands:
             elif unicodedata.category(ch) not in ("Cc", "Cs"):  # no control characters
                 self.type_char(ch)
 
+    def tap(self, *combo):
+        for k in combo:
+            self.keys.press(k)
+        time.sleep(0.03)  # games miss presses that are too short
+        for k in reversed(combo):
+            self.keys.release(k)
+
+    def press(self, keys):
+        """A button on the iPad. Only the ones chosen on the laptop work, whatever the iPad asks for."""
+        if keys in self.down or not any(keys == k for buttons in self.app.buttons.values() for _, k in buttons):
+            return
+        if keys == "esc" and "ctrl" in self.down or keys == "ctrl" and "esc" in self.down:
+            return  # together they open the Start menu
+        parts = keys.split("+")
+        if len(parts) > 1:
+            return self.tap(*(HOLD.get(p) or KEY[p] for p in parts))
+        self.down[keys] = time.perf_counter()
+        self.keys.press(HOLD.get(keys) or KEY[keys])
+
+    def let_go(self, keys):
+        since = self.down.pop(keys, None)
+        if since is not None:
+            time.sleep(max(0, since + 0.03 - time.perf_counter()))
+            self.keys.release(HOLD.get(keys) or KEY[keys])
+
     def safely(self, m):
         try:
             self.handle(m)
@@ -423,7 +540,7 @@ class Hands:
             feel = [float(n) for n in m.get("feel", ())]
             # the right button stays with the mouse, which every app understands
             if self.app.pressure and sys.platform == "win32" and len(feel) == 4 and not m.get("right") \
-                    and self.pen_down(m["x"], m["y"], feel):
+                    and self.pen_down(m["x"], m["y"], feel, min(8.0, max(1.0, float(m.get("zoom", 1))))):
                 self.held = "pen"
                 return
         if kind in ("move", "down") or kind == "up" and self.held != "pen":  # a pen lifts from where it was
@@ -441,13 +558,12 @@ class Hands:
         elif kind == "text":
             self.write(m.get("s", ""), m.get("del", 0))
         elif kind == "key" and m.get("k") in KEYS:
-            combo = KEYS[m["k"]]
-            combo = combo if isinstance(combo, tuple) else (combo,)
-            for k in combo:
-                self.keys.press(k)
-            time.sleep(0.03)  # games miss presses that are too short
-            for k in reversed(combo):
-                self.keys.release(k)
+            if not (m["k"] == "esc" and "ctrl" in self.down):
+                self.tap(KEYS[m["k"]])
+        elif kind == "press":
+            self.press(str(m["k"]))
+        elif kind == "let go":
+            self.let_go(str(m["k"]))
 
 
 class Terminal:
@@ -463,16 +579,20 @@ class Terminal:
             self.lines.put(line.strip().lower())
 
     def waiting(self, app):
-        print(f"\n  On your iPad, open:  {app.url}\n  Code:                {app.code}\n")
+        if app.certificate:  # the address alone is not enough, because the iPad has to know the certificate
+            print(f"\n  Scan this with the iPad camera. To connect again on a page that is still open, type {app.code}.\n")
+        else:
+            print(f"\n  On your iPad, open:  {app.url}\n  Code:                {app.code}\n")
         try:
             import qrcode
             q = qrcode.QRCode(border=2)
             q.add_data(app.link)
             q.print_ascii(invert=True)
-            print("  Or scan this with the iPad camera.")
+            if not app.certificate:
+                print("  Or scan this with the iPad camera.")
         except Exception:
-            pass
-        print("  Encrypted with Tailscale." if app.private else
+            print(f"  {app.link}" if app.certificate else "")
+        print(f"  Encrypted with {app.safe}." if app.safe else
               "  NOT ENCRYPTED: use your home Wi-Fi only. See Safety in README.md.")
         print("  Press Ctrl+C here to stop.\n", flush=True)
 
@@ -501,18 +621,35 @@ class Terminal:
 
 
 class App:
-    def __init__(self, screen, url, fps, private, laptop, pressure=0):
+    def __init__(self, screen, url, fps, private, laptop, pressure=0, certificate=None):
+        self.certificate, self.renewed = certificate, lambda certificate: None  # only with LaPad's own encryption
         self.pressure = pressure  # 0: the Pencil is a mouse, as games expect. 1: a pen. 2: an extra steady pen
         self.screen, self.url, self.fps, self.private, self.laptop = screen, url, fps, private, laptop
+        self.buttons = tidy_buttons()
         self.busy, self.waiting, self.rounds, self.locked, self.live = False, 0, 0, False, None
         self.new_code()
 
     @property
     def link(self):
+        """What the QR code holds. Browsers keep the part after # to themselves, so GitHub never gets it."""
+        if self.certificate:
+            return f"{secure.PAGE}#{self.url.removeprefix('https://')}/{self.certificate.fingerprint}/{self.code}"
         return f"{self.url}/#{self.code}"
+
+    @property
+    def safe(self):
+        """What encrypts the connection, or nothing if it isn't encrypted."""
+        return "LaPad" if self.certificate else "Tailscale" if self.private else ""
+
+    @property
+    def full(self):
+        return self.waiting >= MAX_WAITING
 
     def new_code(self):
         self.code, self.wrong = f"{secrets.randbelow(10**6):06d}", 0
+        if self.certificate and self.certificate.old:
+            self.certificate = secure.Certificate()
+            self.renewed(self.certificate)
 
     def announce(self):
         self.laptop.waiting(self)
@@ -526,6 +663,15 @@ class App:
     async def disconnect(self):
         if self.live:
             await self.live.close()
+
+    async def set_buttons(self, sets):
+        """Change the buttons, also on an iPad that is connected right now."""
+        self.buttons = sets
+        if self.live and not self.live.closed:
+            try:
+                await self.live.send_json({"t": "buttons", "buttons": button_faces(sets)})
+            except ConnectionError:
+                pass  # the iPad left
 
     async def ask(self, ws, who):
         """Wait for an answer on the laptop, or for the iPad to give up and leave."""
@@ -579,12 +725,20 @@ class App:
         # Only the page this program serves may connect, not some other website open on the same device
         if request.headers.get("Origin") != self.url or "http://" + request.host != self.url:
             raise web.HTTPForbidden()
-        if self.locked or self.waiting >= MAX_WAITING:
+        if self.locked or self.full:
             raise web.HTTPServiceUnavailable()
         self.waiting += 1
+        ws = web.WebSocketResponse(heartbeat=5, max_msg_size=4096, compress=False)
         try:
-            ws = web.WebSocketResponse(heartbeat=5, max_msg_size=4096, compress=False)
             await ws.prepare(request)
+        except BaseException:
+            self.waiting -= 1
+            raise
+        return await self.talk(ws, request.remote)
+
+    async def talk(self, ws, who):
+        """Everything from the code to the goodbye. The caller has already added this iPad to self.waiting."""
+        try:
             if self.busy:
                 return await self.refuse(ws, "The laptop is busy with another connection. Look at the laptop.")
             try:
@@ -601,7 +755,7 @@ class App:
             self.busy = True
             self.new_code()  # each code works once
             try:
-                allowed = await self.ask(ws, request.remote)
+                allowed = await self.ask(ws, who)
             except BaseException:
                 self.busy = False
                 raise
@@ -613,13 +767,15 @@ class App:
         finally:
             self.waiting -= 1
         self.rounds, self.live = 0, ws
-        self.laptop.connected(request.remote)
+        self.laptop.connected(who)
         hands = sender = keeper = None
         why = "The iPad disconnected."
         try:
+            self.screen.part = self.screen.FULL
             hands = Hands(await self.screen.area(), self)
             room = asyncio.Semaphore(IN_FLIGHT)
-            await ws.send_json({"t": "ok", "screens": self.screen.count, "private": self.private})
+            await ws.send_json({"t": "ok", "screens": self.screen.count, "private": bool(self.safe),
+                                "buttons": button_faces(self.buttons)})
             sender = asyncio.create_task(self.send(ws, room))
             keeper = asyncio.create_task(hands.keep())
             touched, jobs = time.monotonic(), deque()
@@ -638,11 +794,13 @@ class App:
                         if m.get("t") == "screen":
                             await hands.do(hands.release)
                             hands.area = await self.screen.next()
+                        elif m.get("t") == "zoom":
+                            self.screen.zoom(*m["part"])
                         else:  # carry on at once, but never fall more than 100 messages behind
                             jobs.append(hands.do(hands.safely, m))
                             if len(jobs) > 100:
                                 await jobs.popleft()
-                except (ValueError, AttributeError, ConnectionError):
+                except (ValueError, KeyError, TypeError, AttributeError, ConnectionError):
                     pass
                 if time.monotonic() - touched > IDLE:
                     why = "Disconnected, because nobody touched the iPad for a while."
@@ -727,6 +885,8 @@ def options():
     p.add_argument("--quality", type=int, default=70, help="picture quality, 1 to 95")
     p.add_argument("--pressure", type=int, nargs="?", choices=(0, 1, 2), const=1, default=0,
                    help="the Pencil works as a pen with pressure (Windows); 2 is extra steady")
+    p.add_argument("--plain", action="store_true",
+                   help="don't encrypt, for an iPad older than iPadOS 26.4 or without internet; home Wi-Fi only")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--ip", default=None, help="use this address if the printed one doesn't open")
     return p.parse_args()
@@ -740,17 +900,50 @@ def build(a, laptop):
             raise ValueError
     except ValueError:
         raise SystemExit("For safety this only runs on a private address, such as 192.168.1.5.")
-    app = App(Screen(a.screen, a.width, a.quality), f"http://{ip}:{a.port}", max(1, a.fps), is_tailscale(ip), laptop, a.pressure)
+    certificate = None if a.plain or is_tailscale(ip) else secure.Certificate()
+    app = App(Screen(a.screen, a.width, a.quality), f"{'https' if certificate else 'http'}://{ip}:{a.port}", max(1, a.fps),
+              is_tailscale(ip), laptop, a.pressure, certificate)
+    return app, ip
+
+
+async def listen(app, ip, port):
+    """Wait for the iPad, encrypted or as a plain website. Gives what stops it again."""
+    if app.certificate:
+        server = await secure.start(app, ip, port)
+
+        async def stop():
+            server.close()
+            await asyncio.sleep(0.05)  # until the port is free again
+        return stop
     server = web.Application()
-    server.add_routes([web.get("/", app.page), web.get("/icon.png", app.icon), web.get("/ws", app.socket)])
-    return app, server, ip
+    server.add_routes([web.get("/", app.page), web.get("/art/logo.png", app.icon), web.get("/ws", app.socket)])
+    runner = web.AppRunner(server, access_log=None)
+    await runner.setup()
+    try:
+        await web.TCPSite(runner, ip, port).start()
+    except BaseException:
+        await runner.cleanup()
+        raise
+    return runner.cleanup
 
 
 def main():
     a = options()
-    app, server, ip = build(a, Terminal())
-    app.announce()
-    web.run_app(server, host=ip, port=a.port, print=None, access_log=None)
+    app, ip = build(a, Terminal())
+
+    async def run():
+        stop = await listen(app, ip, a.port)
+        app.announce()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await app.disconnect()
+            await stop()
+
+    try:
+        asyncio.run(run())
+    except KeyboardInterrupt:
+        pass
 
 
 if __name__ == "__main__":
