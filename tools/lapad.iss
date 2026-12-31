@@ -2,7 +2,8 @@
 [Setup]
 AppId={{6B0E4C0E-6E0B-4B7C-9C55-2D1A9E7F4A31}
 AppName=LaPad
-AppVersion=1.7.0
+; the same as VERSION in lapad.py
+AppVersion=1.8.0
 DefaultDirName={autopf}\LaPad
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible

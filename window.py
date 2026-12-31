@@ -3,20 +3,30 @@
 Run:  python window.py     (it takes the same options as lapad.py)
 The window runs on the main thread and the server on another, so they talk through a queue.
 """
-import asyncio, json, os, queue, sys, threading, time
+import asyncio, functools, json, os, queue, re, ssl, sys, threading, time, webbrowser
 from pathlib import Path
 
 import lapad  # first, because it tells Windows to use real pixels
+import aiohttp
+import certifi
 import customtkinter as ctk
+from customtkinter.windows.widgets.core_widget_classes import CTkBaseClass
 import qrcode
-from PIL import Image
+from PIL import Image, ImageDraw
 
 HERE = Path(__file__).parent
 FONT = "Segoe UI"
 PICTURE = {"Sharp": (1600, 70), "Faster": (1280, 55)}  # width and quality
 CONNECTION = {"Encrypted": False, "Not encrypted": True}
 PENCIL = {"Mouse": 0, "Pen with pressure": 1, "Extra steady pen": 2}
-COLORS = {"Wine": "#a8344f", "Rose": "#a9506b", "Purple": "#7a5ba6", "Blue": "#46719f", "Gray": "#75676d"}
+# the main color, and for some a color for the backgrounds with how much of it they get, and one for highlights
+THEMES = {"Wine": ("#a8344f", None, 0, None), "Rose": ("#a9506b", None, 0, None), "Purple": ("#8a68bd", "#6b45a8", 1.0, None),
+          "Blue": ("#4a78ab", "#2f5f98", 0.9, None), "Matcha": ("#84a05f", "#4f8a3c", 1.25, None), "Gray": ("#75676d", None, 0, None),
+          "Pastel": ("#e0a9c0", "#8474c4", 1.0, "#bfb2ea"), "Cat": ("#d08a4e", "#a8703c", 0.8, "#efbe8c")}
+PAINTED = ("fg_color", "bg_color", "text_color", "hover_color", "border_color", "button_color", "button_hover_color", "progress_color")
+RELEASES = "https://github.com/SaneRoad-riri/lapad/releases"
+NEWS = "https://api.github.com/repos/SaneRoad-riri/lapad/releases?per_page=20"  # "latest" would leave out the beta versions
+NEWS_HOURS = 12
 SAVED = Path(os.environ.get("APPDATA", Path.home())) / "LaPad" / "settings.json"
 
 
@@ -26,38 +36,92 @@ def mix(a, b, part):
     return "#" + "".join(f"{round(x + (y - x) * part):02x}" for x, y in zip(a, b))
 
 
+def contrast(a, b):
+    """How well color a reads on color b, from 1 to 21, as the WCAG rules count it."""
+    def light(color):
+        parts = (int(color[i:i + 2], 16) / 255 for i in (1, 3, 5))
+        return sum(w * (p / 12.92 if p <= 0.04045 else ((p + 0.055) / 1.055) ** 2.4) for w, p in zip((0.2126, 0.7152, 0.0722), parts))
+    low, high = sorted((light(a), light(b)))
+    return (high + 0.05) / (low + 0.05)
+
+
+def number(tag):
+    """v1.8.0 as (1, 8, 0), or nothing for any other kind of name."""
+    found = re.fullmatch(r"v?(\d{1,4})\.(\d{1,4})\.(\d{1,4})", str(tag))
+    return tuple(map(int, found.groups())) if found else ()
+
+
+class Tone(str):
+    """A color that knows what it is for, such as card or text, so that a new theme can replace it later."""
+
+
 class Look:
-    """Every color in the window, worked out from Dark or Light and the app color."""
+    """Every color in the window, worked out from Dark or Light and the theme."""
 
     def __init__(self, mode, color):
-        main = COLORS[color]
-        self.main, self.on_main, self.main_hover = main, "#fff4f6", mix(main, "#000000", 0.18)
+        main, hue, much, strong = THEMES[color]
+        self.main, self.main_hover = main, mix(main, "#000000", 0.18)
+        self.on_main = "#fff4f6" if contrast("#fff4f6", main) > 3 else "#241a20"
         if mode == "Dark":
             self.back, self.side = mix("#1a1617", main, 0.03), mix("#1c1518", main, 0.10)
             self.card, self.quiet = mix("#292225", main, 0.03), mix("#382d32", main, 0.04)
             self.text, self.soft, self.strong = "#eadcdf", "#b8a6ac", mix(main, "#ffffff", 0.45)
+            if hue:
+                self.back, self.side = mix("#151416", hue, 0.09 * much), mix("#17151a", hue, 0.19 * much)
+                self.card, self.quiet = mix("#232126", hue, 0.13 * much), mix("#312f35", hue, 0.17 * much)
+                self.text, self.soft = mix("#eeebee", hue, 0.07), mix("#b9b4bb", hue, 0.10)
+                self.strong = strong or self.strong
             self.here, self.paper, self.ink = mix(self.side, main, 0.32), "#d8c9cc", "#24161b"
         else:
             self.back, self.side = mix("#efe9e8", main, 0.03), mix("#e6dcdb", main, 0.10)
             self.card, self.quiet = mix("#faf6f5", main, 0.02), mix("#e6dedd", main, 0.08)
             self.text, self.soft, self.strong = mix("#2a1d21", main, 0.08), "#5f5055", mix(main, "#000000", 0.12)
+            if hue:
+                self.back, self.side = mix("#edeaec", hue, 0.09 * much), mix("#e4e0e3", hue, 0.18 * much)
+                self.card, self.quiet = mix("#f8f6f7", hue, 0.04 * much), mix("#e6e2e5", hue, 0.12 * much)
+                self.text, self.soft = mix("#221f24", hue, 0.10), mix("#57525a", hue, 0.10)
+            while contrast(self.strong, self.side) < 4.5:  # a pale theme needs darker words here
+                self.strong = mix(self.strong, "#000000", 0.08)
             self.here, self.paper, self.ink = mix(self.side, main, 0.24), "#ffffff", "#24161b"
         self.quiet_hover = mix(self.quiet, main, 0.25)
         self.line, self.picked = mix(self.card, self.text, 0.11), mix(self.card, main, 0.20)  # edges, and a switch that is on
         self.track = mix(self.card, self.text, 0.24)  # behind the knob of a switch that is off
+        for role, color in list(vars(self).items()):
+            tone = Tone(color)
+            tone.role = role
+            setattr(self, role, tone)
+
+    @staticmethod
+    def for_ipad(color, hand):
+        """What the iPad page wears. It stays dark there, so that the picture of the laptop stands out."""
+        c, paint = Look("Dark", color), {}
+        if color != "Wine":  # that one is built into the page
+            paint = {"back": c.back, "side": c.side, "card": c.quiet, "here": mix(c.side, c.main, 0.45), "main": c.main, "on": c.on_main,
+                     "text": c.text, "soft": c.soft, "strong": c.strong, "field": mix(c.back, "#000000", 0.35), "edge": mix(c.quiet, c.main, 0.35)}
+        return {"hand": hand, "cat": color == "Cat", "paint": paint}
+
+
+def put(widget, **wanted):
+    """Change a widget only where it really differs, because every change makes Windows draw it again."""
+    now = getattr(widget, "last_put", {})
+    changed = {k: v for k, v in wanted.items() if k not in now or now[k] != v}
+    widget.last_put = {**now, **wanted}
+    if changed:
+        widget.configure(**changed)
 
 
 class Settings(dict):
     """The choices on the Settings page, kept for next time."""
-    CHOICES = {"look": ("Dark", "Light"), "color": tuple(COLORS), "picture": tuple(PICTURE),
+    CHOICES = {"look": ("Dark", "Light"), "color": tuple(THEMES), "picture": tuple(PICTURE),
+               "hand": ("Right", "Left"), "news": ("On", "Off"),
                "pencil": tuple(PENCIL), "connection": tuple(CONNECTION)}
 
     def __init__(self):
-        super().__init__({k: v[0] for k, v in self.CHOICES.items()})
+        super().__init__({k: v[0] for k, v in self.CHOICES.items()}, skip="")
         try:
             old = json.loads(SAVED.read_text())
             self.update({k: old[k] for k, v in self.CHOICES.items() if old.get(k) in v})
-            self["buttons"] = old.get("buttons")
+            self["buttons"], self["skip"] = old.get("buttons"), str(old.get("skip", ""))
         except (OSError, ValueError, AttributeError):
             pass
         self["buttons"] = lapad.tidy_buttons(self.get("buttons"))
@@ -76,7 +140,7 @@ class Engine:
     def __init__(self, options):
         self.options, self.events = options, queue.Queue()
         self.app = self.halt = self.ip = None  # halt stops the server
-        self.sets = lapad.tidy_buttons()
+        self.sets, self.look = lapad.tidy_buttons(), {}
         self.loop = asyncio.new_event_loop()
         threading.Thread(target=self.loop.run_forever, daemon=True).start()
 
@@ -87,7 +151,7 @@ class Engine:
         await self.stop()
         try:
             self.app, self.ip = lapad.build(self.options, self)
-            self.app.buttons = self.sets
+            self.app.buttons, self.app.look = self.sets, self.look
             if self.ip.startswith("127.") and not self.options.ip:
                 return self.events.put(("problem", "No Wi-Fi", "Connect this laptop to your home Wi-Fi, then try again."))
             self.halt = await lapad.listen(self.app, self.ip, self.options.port)
@@ -137,8 +201,31 @@ class Engine:
     def buttons(self, sets):
         """Show these buttons on the iPad, now and next time."""
         self.sets = lapad.tidy_buttons(sets)
+        self.dress()
+
+    def wear(self, look):
+        """Show this theme and layout on the iPad, now and next time."""
+        self.look = look
+        self.dress()
+
+    def dress(self):
         if self.app:
-            self.do(self.app.set_buttons(self.sets))
+            self.do(self.app.dress(self.sets, self.look))
+
+    async def news(self):
+        """Ask GitHub if there is a newer LaPad. It only looks: nothing is downloaded, and nothing about you is sent."""
+        try:
+            trust = ssl.create_default_context()
+            trust.load_verify_locations(certifi.where())
+            async with aiohttp.ClientSession(trust_env=True, timeout=aiohttp.ClientTimeout(total=20)) as web:
+                async with web.get(NEWS, ssl=trust, headers={"User-Agent": "LaPad", "Accept": "application/vnd.github+json"}) as answer:
+                    answer.raise_for_status()
+                    found = await answer.json()
+            newest = max((number(one.get("tag_name")) for one in found if not one.get("draft")), default=())
+            if newest > number(lapad.VERSION):
+                self.events.put(("news", newest))
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError, AttributeError, TypeError):
+            pass  # no internet, or GitHub is busy. It asks again later
 
     # what lapad.App calls, in place of the Terminal
     def waiting(self, app):
@@ -153,13 +240,13 @@ class Engine:
     def locked(self):
         self.events.put(("locked",))
 
-    async def allow(self, who):
+    async def allow(self, who, back=False):
         answer = self.loop.create_future()
 
         def reply(yes):
             self.loop.call_soon_threadsafe(lambda: answer.done() or answer.set_result(yes))
 
-        self.events.put(("ask", who, reply))
+        self.events.put(("ask", who, back, reply))
         try:
             return await asyncio.wait_for(answer, lapad.ASK_SECONDS)
         except asyncio.TimeoutError:
@@ -173,12 +260,15 @@ class Page(ctk.CTkScrollableFrame):
         super().__init__(parent, fg_color=look.back, corner_radius=0, scrollbar_button_color=look.back,
                          scrollbar_button_hover_color=look.back)
         self.look, self.top, self.shown = look, top, False
+        self.live = []  # what brings this page up to date after a click, without building it again
         self.after(60, self.check)
 
     def check(self):
         """Show the scroll bar only while there is something to scroll to."""
         if not self.winfo_exists():
             return
+        if not self.winfo_ismapped():
+            return self.after(300, self.check)
         if self.top:  # after a click that redraws the page, stay where the person was
             self._parent_canvas.yview_moveto(self.top)
             self.top = 0.0
@@ -187,7 +277,7 @@ class Page(ctk.CTkScrollableFrame):
             self.shown = needed
             self.configure(scrollbar_button_color=self.look.line if needed else self.look.back,
                            scrollbar_button_hover_color=self.look.soft if needed else self.look.back)
-        self.after(300, self.check)
+        return self.after(300, self.check)
 
     def spot(self):
         return self._parent_canvas.yview()[0]
@@ -199,11 +289,14 @@ class Window(ctk.CTk):
     def __init__(self, engine):
         super().__init__()
         self.engine, self.settings = engine, Settings()
-        self.state_now, self.note, self.where, self.drawn = ("starting",), "", "Dashboard", None
-        self.outer = self.page = None
+        self.state_now, self.note, self.where, self.saving = ("starting",), "", "Dashboard", None
+        self.outer = self.page = self.worn = None  # worn: the brightness and theme the window was built with
         self.set_now, self.picked = "Drawing", None  # on the Buttons page: which set, and which button in it
+        self.own_round = 0
         self.own = None  # the keys of a button being made, None while none is
+        self.newer = ()  # a version that is out and newer than this one
         engine.buttons(self.settings["buttons"])
+        self.dress_ipad()
         if self.settings["picture"] != "Sharp":  # Sharp also leaves --width and --quality as they were given
             engine.picture(self.settings["picture"])
         if self.settings["pencil"] != "Mouse":  # Mouse also leaves --pressure as it was given
@@ -223,6 +316,10 @@ class Window(ctk.CTk):
         engine.do(engine.start())
         self.after(50, self.listen)
         self.after(5000, self.check_wifi)
+        self.after(3000, self.check_news)
+        self.clicked = 0.0
+        self.bind_all("<Button-1>", self.touched, add="+")
+        self.after(1200, self.prepare)
 
     # building blocks
     def text(self, parent, words, size, bold=False, color=None, wide=490, **more):
@@ -265,6 +362,7 @@ class Window(ctk.CTk):
         if words:
             self.flow(self.page, words, 14, color=self.look.soft, pady=(0, 16))
 
+    @functools.lru_cache(maxsize=200)
     def art(self, name, size, color=None):
         image = Image.open(HERE / "art" / f"{name}.png").convert("RGBA")
         if color:  # the menu pictures are white shapes, so any color can be put through them
@@ -280,10 +378,44 @@ class Window(ctk.CTk):
 
     # the window: the status on top, a menu on the left, a page on the right
     def draw(self):
-        old, c = self.outer, Look(self.settings["look"], self.settings["color"])
-        spot = self.page.spot() if self.page and self.drawn == self.where else 0.0
-        self.look, self.drawn = c, self.where
-        ctk.set_appearance_mode(self.settings["look"].lower())
+        """Bring the window up to date. What is there stays, and only the parts that changed are drawn, because
+        building widgets is slow on Windows."""
+        worn = self.settings["look"], self.settings["color"]
+        if worn != self.worn and self.outer and self.where == "Appearance":
+            self.repaint(worn)
+        elif worn != self.worn:
+            self.build(worn)
+        else:
+            self.show()
+
+    def repaint(self, worn):
+        """Another theme for the menu and the Appearance page. The other pages are built again when they are opened."""
+        c, page = Look(*worn), self.page
+        if worn[0] != self.worn[0]:
+            ctk.set_appearance_mode(worn[0].lower())
+        self.look, self.worn, page.look = c, worn, c
+        for name, (_, old) in list(self.pages.items()):
+            if old is not page:
+                del self.pages[name]
+                old.destroy()
+        self.configure(fg_color=c.back)
+        page.configure(fg_color=c.back)
+        bar = c.line if page.shown else c.back
+        page.configure(scrollbar_button_color=bar, scrollbar_button_hover_color=c.soft if page.shown else c.back)
+        parts = [self.outer]
+        while parts:
+            part = parts.pop()
+            parts += part.winfo_children()
+            if isinstance(part, CTkBaseClass):
+                tones = {name: getattr(part, "_" + name, None) for name in PAINTED}
+                put(part, **{name: getattr(c, tone.role) for name, tone in tones.items()
+                             if isinstance(tone, Tone) and tone != getattr(c, tone.role)})
+        self.show()
+
+    def build(self, worn):
+        old, spot, c = self.outer, self.page.spot() if self.page else 0.0, Look(*worn)
+        self.look, self.worn, self.page, self.pages = c, worn, None, {}
+        ctk.set_appearance_mode(worn[0].lower())
         self.configure(fg_color=c.back)
         self.outer = ctk.CTkFrame(self, fg_color=c.back, corner_radius=0)
         self.outer.place(x=0, y=0, relwidth=1, relheight=1)
@@ -293,21 +425,69 @@ class Window(ctk.CTk):
         side = ctk.CTkFrame(self.outer, fg_color=c.side, corner_radius=0, width=210)
         side.pack(side="left", fill="y")
         side.pack_propagate(False)
+        self.menu = {}
         for group, pages in self.MENU:
             if group:
                 self.text(side, group, 13, True, c.soft).pack(anchor="w", padx=27, pady=(12, 2))
             for page in pages:
-                if hasattr(self, "show_" + page.lower()):
-                    self.menu_item(side, page, page == self.where)
-        value, why = self.safety()
-        self.text(side, f"{value}.\n{why}.", 13, color=c.soft).pack(side="bottom", anchor="w", padx=27, pady=18)
-        self.page = Page(self.outer, c, spot)
-        self.page.pack(side="left", fill="both", expand=True, padx=(18, 2), pady=(18, 8))
-        getattr(self, "show_" + self.where.lower())()
+                self.menu_item(side, page)
+        self.safe_words = self.text(side, "", 13, color=c.soft)
+        self.safe_words.pack(side="bottom", anchor="w", padx=27, pady=18)
+        self.cat = ctk.CTkLabel(side, text="", image=self.art("cat", 92, THEMES["Cat"][0]))
+        self.show(spot)
         if old:
             self.update_idletasks()
             self.outer.lift()
             self.after(300, old.destroy)  # not at once, because the button just clicked is in it
+
+    def touched(self, _):
+        self.clicked = time.monotonic()
+
+    def prepare(self):
+        """Build the pages nobody has opened yet, one at a time and never right after a click, so they open at once."""
+        self.after(500, self.prepare)
+        missing = [page for page in self.menu
+                   if page != self.where and (page not in self.pages or self.pages[page][0] != self.about(page))]
+        if not missing or time.monotonic() - self.clicked < 1.5 or self.state_now[0] in ("starting", "ask"):
+            return
+        page, self.page = self.page, None
+        self.make(missing[0], 0.0)
+        self.page = page
+
+    def make(self, name, spot):
+        """Build a page. The one it replaces goes a bit later, because the button just clicked may be in it."""
+        if name in self.pages:
+            self.after(300, self.pages[name][1].destroy)
+        self.page = Page(self.outer, self.look, spot)
+        self.pages[name] = self.about(name), self.page
+        getattr(self, "show_" + name.lower())()
+
+    def about(self, page):
+        """What a page was built for. While this stays the same, the page is kept."""
+        if page == "Dashboard":
+            return self.state_now, self.note, self.has_news() and self.newer, self.safety()
+        return (0 if self.own is None else self.own_round) if page == "Buttons" else None
+
+    def show(self, spot=0.0):
+        self.show_top()
+        put(self.safe_words, text="{}.\n{}.".format(*self.safety()))
+        for page in self.menu:
+            self.paint_item(page, page == self.where)
+        old, (about, kept) = self.page, self.pages.get(self.where, (None, None))
+        if not kept or about != self.about(self.where):
+            self.make(self.where, old.spot() if kept and kept is old else spot)
+        else:
+            self.page = kept
+        for bring in self.page.live:
+            bring()
+        if self.page is not old:
+            if old:
+                old.pack_forget()
+            self.page.pack(side="left", fill="both", expand=True, padx=(18, 2), pady=(18, 8))
+
+    def live(self, bring):
+        """Do this now, and again after every click while the page is shown."""
+        self.page.live.append(bring)
 
     def draw_top(self, c):
         top = ctk.CTkFrame(self.outer, fg_color=c.side, corner_radius=0, height=58)
@@ -315,26 +495,43 @@ class Window(ctk.CTk):
         top.pack_propagate(False)
         ctk.CTkLabel(top, text="", image=self.art("logo", 32)).pack(side="left", padx=(18, 10))
         self.text(top, "LaPad", 19, True).pack(side="left")
-        kind = self.state_now[0]
-        words = {"starting": "Starting", "waiting": "Ready", "ask": "Waiting for you", "connected": "iPad connected",
-                 "locked": "Stopped"}.get(kind, "Not running")
         pill = self.card(top, fg_color=c.quiet, corner_radius=16)
         pill.pack(side="left", padx=14)
-        alive = kind in ("waiting", "ask", "connected")
-        self.text(pill, "\u25cf", 13, color=c.strong if alive else c.soft, height=24).pack(side="left", padx=(12, 6), pady=3)
-        self.text(pill, words, 14, True, height=24).pack(side="left", padx=(0, 14), pady=3)
-        if kind == "connected" and self.where != "Dashboard":
-            self.button(top, "Disconnect", self.stop_ipad, height=34, width=120).pack(side="right", padx=18)
+        self.dot = ctk.CTkLabel(pill, text="", height=24)
+        self.dot.pack(side="left", padx=(12, 6), pady=3)
+        self.status = self.text(pill, "", 14, True, height=24)
+        self.status.pack(side="left", padx=(0, 14), pady=3)
+        self.leave_top = self.button(top, "Disconnect", self.stop_ipad, height=34, width=120)
 
-    def menu_item(self, side, page, here):
+    def show_top(self):
+        c, kind = self.look, self.state_now[0]
+        put(self.status, text={"starting": "Starting", "waiting": "Ready", "ask": "Waiting for you", "connected": "iPad connected",
+                               "locked": "Stopped"}.get(kind, "Not running"))
+        tint = c.strong if kind in ("waiting", "ask", "connected") else c.soft
+        cat = self.worn[1] == "Cat"
+        put(self.dot, image=self.art("paw", 16, tint) if cat else self.spot(tint))
+        if cat != bool(self.cat.winfo_manager()):  # last in the menu, so it is the first to go when there is no room
+            self.cat.pack(side="bottom", anchor="w", padx=24) if cat else self.cat.pack_forget()
+        wanted = kind == "connected" and self.where != "Dashboard"
+        if wanted != bool(self.leave_top.winfo_manager()):
+            self.leave_top.pack(side="right", padx=18) if wanted else self.leave_top.pack_forget()
+
+    def menu_item(self, side, page):
         c = self.look
         row = ctk.CTkFrame(side, fg_color="transparent", height=44)
         row.pack(fill="x", padx=(8, 12), pady=1)
-        ctk.CTkFrame(row, width=3, height=22, corner_radius=1, fg_color=c.strong if here else c.side).pack(side="left", padx=(0, 4))
-        ctk.CTkButton(row, text="  " + page, anchor="w", height=42, corner_radius=10, font=(FONT, 15, "bold"),
-                      image=self.art(page.lower(), 20, c.strong if here else c.soft), text_color=c.text if here else c.soft,
-                      hover_color=c.here, fg_color=c.here if here else "transparent",
-                      command=lambda: self.go(page)).pack(side="left", fill="x", expand=True)
+        stripe = ctk.CTkFrame(row, width=3, height=22, corner_radius=1, fg_color=c.side)
+        stripe.pack(side="left", padx=(0, 4))
+        item = ctk.CTkButton(row, text="  " + page, anchor="w", height=42, corner_radius=10, font=(FONT, 15, "bold"),
+                             hover_color=c.here, command=lambda: self.go(page))
+        item.pack(side="left", fill="x", expand=True)
+        self.menu[page] = stripe, item
+
+    def paint_item(self, page, here):
+        c, (stripe, item) = self.look, self.menu[page]
+        put(stripe, fg_color=c.strong if here else c.side)
+        put(item, image=self.art(page.lower(), 20, c.strong if here else c.soft), text_color=c.text if here else c.soft,
+            fg_color=c.here if here else "transparent")
 
     def go(self, page):
         self.where, self.own, self.picked = page, None, None
@@ -353,10 +550,39 @@ class Window(ctk.CTk):
     # the Dashboard: what is happening now, then the status cards and quick switches
     def show_dashboard(self):
         kind, *rest = self.state_now
+        if kind in ("waiting", "connected") and self.has_news():
+            self.news_card()
         getattr(self, "now_" + kind)(*rest)
         if kind in ("waiting", "connected"):
             self.status_cards(kind == "connected")
             self.switches(kind == "waiting" and rest[-1] != "Tailscale")
+
+    def has_news(self):
+        return bool(self.newer) and self.settings["news"] == "On" and self.settings["skip"] != self.spoken()
+
+    def spoken(self):
+        return ".".join(map(str, self.newer))
+
+    def news_card(self):
+        c = self.look
+        card = self.card(self.page, fg_color=c.picked, border_color=c.main)
+        card.pack(fill="x", pady=(0, 12))
+        self.badge(card, "new", True).pack(side="left", padx=(16, 12), pady=12)
+        self.button(card, "Get it", self.get_news, height=38, width=90).pack(side="right", padx=(8, 16))
+        self.button(card, "Skip", self.skip_news, False, height=38, width=70).pack(side="right")
+        words = ctk.CTkFrame(card, fg_color="transparent")
+        words.pack(side="left", fill="x", expand=True, pady=10)
+        self.flow(words, f"LaPad {self.spoken()} is out", 15, True)
+        self.flow(words, f"You have {lapad.VERSION}. Get it opens the download page on GitHub.", 13, color=c.soft)
+
+    def get_news(self):
+        webbrowser.open(RELEASES)
+
+    def skip_news(self):
+        """Don't show this version again. The next one will be."""
+        self.settings["skip"] = self.spoken()
+        self.save()
+        self.draw()
 
     def top_card(self):
         card = self.card(self.page)
@@ -402,8 +628,9 @@ class Window(ctk.CTk):
         if self.note:
             self.flow(words, self.note, 14, True, c.strong, pady=(8, 0))
 
-    def now_ask(self, who, reply, end):
-        inside = self.message("Let this iPad in?", f"A device at {who} has the right code. It will see and control this laptop.")
+    def now_ask(self, who, back, reply, end):
+        inside = self.message("Let this iPad back in?" if back else "Let this iPad in?",
+                              f"A device at {who} {'was connected before' if back else 'has the right code'}. It will see and control this laptop.")
         self.flow(inside, "Only allow it if you are connecting right now.", 15, True, pady=(0, 16))
         yes = self.button(inside, "Allow", lambda: self.answer(reply, True), height=54)
         yes.pack(fill="x", pady=(0, 10))
@@ -450,124 +677,237 @@ class Window(ctk.CTk):
         c, row = self.look, ctk.CTkFrame(self.page, fg_color="transparent")
         row.pack(fill="x", pady=(0, 12))
         pencil = {"Mouse": ("Mouse", "Best for games"), "Pen with pressure": ("Pen", "With pressure"),
-                  "Extra steady pen": ("Steady pen", "With pressure")}[self.settings["pencil"]]
+                  "Extra steady pen": ("Steady pen", "With pressure")}
+        now = {"Picture": lambda: (self.settings["picture"], f"Up to {self.engine.options.width} wide"),
+               "Pencil": lambda: pencil[self.settings["pencil"]]}
         for i, (picture, title, value, more) in enumerate((
                 ("ipad", "iPad", "Connected" if connected else "Not connected", self.state_now[1] if connected else "Waiting for a scan"),
                 ("lock", "Connection", *self.safety()),
-                ("picture", "Picture", self.settings["picture"], f"Up to {self.engine.options.width} wide"),
-                ("drawing", "Pencil", *pencil))):
+                ("picture", "Picture", *now["Picture"]()),
+                ("drawing", "Pencil", *now["Pencil"]()))):
             row.grid_columnconfigure(i, weight=1, uniform="card")
             card = self.card(row)
             card.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else 5, 0 if i == 3 else 5))
             self.text(card, "  " + title, 13, True, c.soft, image=self.art(picture, 16, c.soft), compound="left",
                       height=20).pack(anchor="w", padx=14, pady=(12, 4))
-            self.text(card, value, 17, True, c.strong if connected and i == 0 else c.text, height=24).pack(anchor="w", padx=14)
-            self.text(card, more, 13, color=c.soft, height=20).pack(anchor="w", padx=14, pady=(0, 12))
+            big = self.text(card, value, 17, True, c.strong if connected and i == 0 else c.text, height=24)
+            big.pack(anchor="w", padx=14)
+            small = self.text(card, more, 13, color=c.soft, height=20)
+            small.pack(anchor="w", padx=14, pady=(0, 12))
+            if title in now:
+                self.live(lambda b=big, s=small, n=now[title]: (put(b, text=n()[0]), put(s, text=n()[1])))
 
     def switches(self, encryption):
         """Changing the encryption starts the server again, so that one is only offered while nobody is connected."""
-        c, pencil = self.look, self.settings["pencil"]
-        safe = self.settings["connection"] == "Encrypted"
-        lock = (("lock", "Encryption", "Turn off only for an iPad older than iPadOS 26.4, or without internet", safe,
-                 "connection", "Encrypted", "Not encrypted"),)
+        c, get = self.look, self.settings.get
+        lock = (("lock", "Encryption", "Turn off only for an iPad older than iPadOS 26.4, or without internet",
+                 lambda: get("connection") == "Encrypted", "connection", "Encrypted", "Not encrypted"),)
         grid = ctk.CTkFrame(self.box(self.page, "Quick switches"), fg_color="transparent")
         grid.pack(fill="x", padx=13, pady=(0, 13))
-        for i, (picture, title, words, on, key, yes, no) in enumerate((
-                ("drawing", "Pen pressure", "Press harder for thicker lines", pencil != "Mouse", "pencil", "Pen with pressure", "Mouse"),
-                ("steady", "Extra steady", "Smooths shaky lines", pencil == "Extra steady pen", "pencil", "Extra steady pen", "Pen with pressure"),
-                ("faster", "Faster picture", "Less sharp, less lag", self.settings["picture"] == "Faster", "picture", "Faster", "Sharp"),
-                ("moon", "Dark window", "Easier on your eyes", self.settings["look"] == "Dark", "look", "Dark", "Light"),
+        for i, (picture, title, words, is_on, key, yes, no) in enumerate((
+                ("drawing", "Pen pressure", "Press harder for thicker lines", lambda: get("pencil") != "Mouse", "pencil", "Pen with pressure", "Mouse"),
+                ("steady", "Extra steady", "Smooths shaky lines", lambda: get("pencil") == "Extra steady pen", "pencil", "Extra steady pen", "Pen with pressure"),
+                ("faster", "Faster picture", "Less sharp, less lag", lambda: get("picture") == "Faster", "picture", "Faster", "Sharp"),
+                ("moon", "Dark window", "Easier on your eyes", lambda: get("look") == "Dark", "look", "Dark", "Light"),
                 *(lock if encryption else ()))):
             grid.grid_columnconfigure(i % 2, weight=1, uniform="switch")
+            on = is_on()
             tile = self.card(grid, fg_color=c.picked if on else c.quiet, border_color=c.main if on else c.line, corner_radius=12)
             tile.grid(row=i // 2, column=i % 2, sticky="nsew", padx=5, pady=5)
-            self.badge(tile, picture, on).pack(side="left", padx=(12, 10), pady=11)
+            badge = self.badge(tile, picture, on)
+            badge.pack(side="left", padx=(12, 10), pady=11)
             switch = ctk.CTkSwitch(tile, text="", width=46, switch_width=44, switch_height=24, border_width=0, progress_color=c.main,
                                    fg_color=c.track, button_color=c.on_main if on else c.soft, button_hover_color=c.on_main,
-                                   command=lambda k=key, n=no if on else yes: self.choose(k, n))
-            if on:
-                switch.select()
+                                   command=lambda k=key, y=yes, n=no, now=is_on: self.choose(k, n if now() else y))
             switch.pack(side="right", padx=(6, 12))
             words_side = ctk.CTkFrame(tile, fg_color="transparent")
             words_side.pack(side="left", fill="x", expand=True)
             self.text(words_side, title, 15, True, height=22).pack(anchor="w")
             self.flow(words_side, words, 13, color=c.soft)
+            self.live(lambda now=is_on, t=tile, b=badge, p=picture, s=switch: self.paint_switch(now(), t, b, p, s))
+
+    def paint_switch(self, on, tile, badge, picture, switch):
+        c = self.look
+        put(tile, fg_color=c.picked if on else c.quiet, border_color=c.main if on else c.line)
+        put(badge, image=self.art(picture, 20, c.strong if on else c.soft), fg_color=mix(c.card, c.main, 0.38) if on else c.line)
+        put(switch, button_color=c.on_main if on else c.soft)
+        if bool(switch.get()) != on:
+            switch.select() if on else switch.deselect()
 
     # the other pages
-    def choices(self, title, key):
-        row = ctk.CTkFrame(self.box(self.page, title), fg_color="transparent")
+    def choices(self, title, key, words=""):
+        card = self.box(self.page, title)
+        if words:
+            self.flow(card, words, 13, color=self.look.soft, padx=18, pady=(0, 8))
+        row = ctk.CTkFrame(card, fg_color="transparent")
         row.pack(fill="x", padx=13, pady=(0, 14))
         for name in Settings.CHOICES[key]:
-            self.button(row, name, lambda n=name: self.choose(key, n), name == self.settings[key],
-                        height=42).pack(side="left", expand=True, fill="x", padx=5)
+            button = self.button(row, name, lambda n=name: self.choose(key, n), name == self.settings[key], height=42)
+            button.pack(side="left", expand=True, fill="x", padx=5)
+            self.live(lambda b=button, n=name: self.paint(b, n == self.settings[key]))
+
+    def paint(self, button, main):
+        c = self.look
+        fill, words, over = (c.main, c.on_main, c.main_hover) if main else (c.quiet, c.text, c.quiet_hover)
+        put(button, fg_color=fill, text_color=words, hover_color=over)
 
     def show_drawing(self):
         self.heading("Drawing", "How the Apple Pencil and the picture on the iPad work.")
         self.choices("Apple Pencil works as a", "pencil")
         self.choices("Picture on the iPad", "picture")
+        self.choices("The hand you draw with", "hand", "Left moves the buttons on the iPad to the other side, so your hand doesn't cover them.")
 
     def show_appearance(self):
-        self.heading("Appearance", "How this window looks.")
-        self.choices("Brightness", "look")
-        row = ctk.CTkFrame(self.box(self.page, "App color"), fg_color="transparent")
-        row.pack(fill="x", padx=13, pady=(0, 14))
-        for name, color in COLORS.items():
-            here = name == self.settings["color"]
-            ctk.CTkButton(row, text="", width=42, height=42, corner_radius=21, fg_color=color, hover_color=color,
-                          border_width=4 if here else 0, border_color=self.look.text,
-                          command=lambda n=name: self.choose("color", n)).pack(side="left", padx=5)
+        self.heading("Appearance", "The theme is for this window and the iPad.")
+        self.themes()
+        self.choices("Brightness of this window", "look")
+        self.choices("Tell me when a new LaPad is out", "news", "LaPad asks GitHub when it opens and twice a day. It never downloads anything by itself.")
+
+    def themes(self):
+        grid = ctk.CTkFrame(self.box(self.page, "Theme"), fg_color="transparent")
+        grid.pack(fill="x", padx=13, pady=(0, 13))
+        for i, name in enumerate(THEMES):
+            grid.grid_columnconfigure(i % 4, weight=1, uniform="theme")
+            tile = ctk.CTkButton(grid, text=name, compound="top", height=74, corner_radius=12, font=(FONT, 15, "bold"),
+                                 border_width=2, command=lambda n=name: self.choose("color", n))
+            tile.grid(row=i // 4, column=i % 4, sticky="ew", padx=5, pady=5)
+            self.live(lambda t=tile, n=name: self.paint_theme(t, n))
+
+    def paint_theme(self, tile, name):
+        c, here = self.look_of(self.worn[0], name), name == self.settings["color"]
+        put(tile, image=self.dots(name, c.main, c.strong, c.quiet), fg_color=str(c.side), hover_color=str(c.here),
+            text_color=str(c.text), border_color=self.look.strong if here else self.look.line)
+
+    look_of = staticmethod(functools.lru_cache(maxsize=None)(Look))
+
+    @functools.lru_cache(maxsize=50)
+    def spot(self, color):
+        image = Image.new("RGBA", (64, 64))
+        ImageDraw.Draw(image).ellipse((0, 0, 63, 63), fill=color)
+        return ctk.CTkImage(image, size=(8, 8))
+
+    @functools.lru_cache(maxsize=50)
+    def dots(self, name, *colors):
+        """The colors of a theme next to each other, and a paw for the cat."""
+        image = Image.new("RGBA", ((4 if name == "Cat" else 3) * 108 - 20, 88))
+        for i, color in enumerate(colors):
+            ImageDraw.Draw(image).ellipse((i * 108, 0, i * 108 + 87, 87), fill=color)
+        if name == "Cat":
+            paw = Image.open(HERE / "art" / "paw.png").convert("RGBA").resize((88, 88))
+            image.paste(colors[1], (324, 0), paw.getchannel("A"))
+        return ctk.CTkImage(image, size=(image.width // 4, 22))
+
+    def dress_ipad(self):
+        self.engine.wear(Look.for_ipad(self.settings["color"], self.settings["hand"]))
+
+    def save(self):
+        """In a moment, so that a click doesn't wait for the disk."""
+        if self.saving:
+            self.after_cancel(self.saving)
+        self.saving = self.after(400, self.save_now)
+
+    def save_now(self):
+        self.saving = None
+        self.settings.save()
 
     def choose(self, key, name):
         if self.settings[key] == name:
             return
         self.settings[key] = name
-        self.settings.save()
+        self.save()
         if key in ("picture", "pencil", "connection"):
             getattr(self.engine, key)(name)
-        self.focus_set()  # the switch that was clicked is about to go away
+        if key in ("color", "hand"):
+            self.dress_ipad()
+        if key == "news":
+            self.newer = ()
+            self.check_news(again=False)
+        if key == "look" and self.where != "Appearance":
+            self.focus_set()  # the switch that was clicked is about to go away
         self.draw()
 
     # the Buttons page
     def show_buttons(self):
-        chosen = self.settings["buttons"][self.set_now]
+        page, row = self.page, ctk.CTkFrame(self.page, fg_color="transparent")
         self.heading("Buttons", "What the bar on the iPad shows. Each set has its own buttons.")
-        row = ctk.CTkFrame(self.page, fg_color="transparent")
         row.pack(fill="x", pady=(0, 12))
         for name in lapad.SETS:
-            self.button(row, name, lambda n=name: self.pick_set(n), name == self.set_now, height=40).pack(
-                side="left", expand=True, fill="x", padx=(0, 10) if name == "Drawing" else 0)
-        self.chips(self.box(self.page, f"Your {self.set_now.lower()} buttons ({len(chosen)} of {lapad.MAX_BUTTONS})"),
-                   [(name, i == self.picked, lambda i=i: self.pick(i)) for i, (name, _) in enumerate(chosen)])
+            button = self.button(row, name, lambda n=name: self.pick_set(n), name == self.set_now, height=40)
+            button.pack(side="left", expand=True, fill="x", padx=(0, 10) if name == "Drawing" else 0)
+            self.live(lambda b=button, n=name: self.paint(b, n == self.set_now))
+        title, grid = self.chips(lambda: f"Your {self.set_now.lower()} buttons ({len(self.chosen())} of {lapad.MAX_BUTTONS})")
+        self.live(lambda: self.fill(title, grid, [(name, i == self.picked, functools.partial(self.pick, i))
+                                                  for i, (name, _) in enumerate(self.chosen())]))
         if self.own is not None:
             return self.show_own()
-        row = ctk.CTkFrame(self.page, fg_color="transparent")
+        row = ctk.CTkFrame(page, fg_color="transparent")
         row.pack(fill="x", pady=(0, 12))
-        if self.picked is None:
-            self.text(row, "Click a button to move or remove it.", 14, color=self.look.soft, height=36).pack(side="left")
-            self.button(row, "Start over", self.start_over, False, width=110, height=36).pack(side="right")
-        else:
-            name, keys = chosen[self.picked]
-            self.text(row, f"{name}  presses  {self.spell(keys)}", 14, True, height=36).pack(side="left")
-            for words, action in (("Remove", self.remove), ("\u2192", lambda: self.shift(1)), ("\u2190", lambda: self.shift(-1))):
-                self.button(row, words, action, False, width=90 if action == self.remove else 46, height=36).pack(side="right", padx=(8, 0))
-        full, used = len(chosen) >= lapad.MAX_BUTTONS, {keys for _, keys in chosen}
-        card = self.box(self.page, "This set is full. Remove a button to add another" if full else "Click to add")
-        if not full:
-            self.chips(card, [("Make my own", True, self.begin_own)]
-                       + [(name, False, lambda n=name, k=keys: self.add(n, k)) for name, keys, *_ in lapad.READY if keys not in used])
+        hint = self.text(row, "", 14, height=36)
+        hint.pack(side="left")
+        over = self.button(row, "Start over", self.start_over, False, width=110, height=36)
+        tools = [self.button(row, words, action, False, width=wide, height=36) for words, action, wide in (
+            ("Remove", self.remove, 90), ("\u2192", lambda: self.shift(1), 46), ("\u2190", lambda: self.shift(-1), 46))]
 
-    def chips(self, parent, items, across=7):
-        grid = ctk.CTkFrame(parent, fg_color="transparent")
+        def bring():
+            here = self.picked is not None
+            name, keys = self.chosen()[self.picked] if here else ("", "")
+            put(hint, text=f"{name}  presses  {self.spell(keys)}" if here else "Click a button to move or remove it.",
+                text_color=self.look.text if here else self.look.soft, font=(FONT, 14, "bold" if here else "normal"))
+            if here == bool(tools[0].winfo_manager()) and here != bool(over.winfo_manager()):
+                return
+            for tool in (over, *tools):
+                tool.pack_forget()
+            for tool in tools if here else (over,):
+                tool.pack(side="right", padx=(8, 0))
+
+        self.live(bring)
+        full = lambda: len(self.chosen()) >= lapad.MAX_BUTTONS
+        title2, grid2 = self.chips(lambda: "This set is full. Remove a button to add another" if full() else "Click to add")
+
+        def ready():
+            used = {keys for _, keys in self.chosen()}
+            return [] if full() else [("Make my own", True, self.begin_own)] + [
+                (name, False, functools.partial(self.add, name, keys)) for name, keys, *_ in lapad.READY if keys not in used]
+
+        self.live(lambda: self.fill(title2, grid2, ready()))
+
+    def chosen(self):
+        return self.settings["buttons"][self.set_now]
+
+    def chips(self, words, across=7):
+        """A card for small buttons. fill() puts them in, and uses the same ones again every time."""
+        card = self.card(self.page)
+        card.pack(fill="x", pady=(0, 12))
+        title = self.text(card, words(), 15, True)
+        title.pack(anchor="w", padx=18, pady=(12, 6))
+        title.words = words
+        grid = ctk.CTkFrame(card, fg_color="transparent", height=1)
         grid.pack(fill="x", padx=12, pady=(0, 12))
         for i in range(across):
             grid.columnconfigure(i, weight=1, uniform="chips")
-        column = 0
-        for name, here, action in items:
-            wide = 2 if len(name) > lapad.MAX_NAME else 1
-            chip = self.button(grid, name, action, here, height=38, width=10)
-            chip.configure(font=(FONT, 13, "bold"))
-            chip.grid(row=column // across, column=column % across, columnspan=wide, sticky="ew", padx=3, pady=3)
+        grid.across, grid.made, grid.spots = across, [], []
+        return title, grid
+
+    def fill(self, title, grid, items):
+        put(title, text=title.words())
+        column, spots = 0, []
+        for i, (name, here, action) in enumerate(items):
+            if i == len(grid.made):
+                chip = self.button(grid, "", None, height=38, width=10)
+                chip.configure(font=(FONT, 13, "bold"))
+                grid.made.append(chip)
+            chip, wide = grid.made[i], 2 if len(name) > lapad.MAX_NAME else 1
+            put(chip, text=name, command=action)
+            self.paint(chip, here)
+            spots.append((column // grid.across, column % grid.across, wide))
+            if grid.spots[i:i + 1] != spots[-1:]:
+                chip.grid(row=spots[-1][0], column=spots[-1][1], columnspan=wide, sticky="ew", padx=3, pady=3)
             column += wide
+        for chip in grid.made[len(items):len(grid.spots)]:
+            chip.grid_remove()
+        if bool(spots) != bool(grid.winfo_manager()):  # an empty grid would keep its old height
+            grid.pack(fill="x", padx=12, pady=(0, 12)) if spots else grid.pack_forget()
+        grid.spots = spots
 
     @staticmethod
     def spell(keys):
@@ -583,7 +923,7 @@ class Window(ctk.CTk):
 
     def change(self, buttons):
         self.settings["buttons"] = lapad.tidy_buttons({**self.settings["buttons"], self.set_now: buttons})
-        self.settings.save()
+        self.save()
         self.engine.buttons(self.settings["buttons"])
         self.draw()
 
@@ -609,6 +949,7 @@ class Window(ctk.CTk):
     # a button with keys of your own
     def begin_own(self):
         self.own, self.picked = "", None
+        self.own_round += 1  # asked for again, so it starts empty again
         self.draw()
         self.focus_set()
 
@@ -666,7 +1007,7 @@ class Window(ctk.CTk):
         self.add(name or self.spell(self.own).replace(" ", ""), self.own)
 
     def show_help(self):
-        self.heading("Help")
+        self.heading("Help", f"You have LaPad {lapad.VERSION}.")
         for picture, title, words in (
                 ("wifi", "The iPad can't open the page", "Put both on the same Wi-Fi, and check that the iPad has internet and iPadOS 26.4 or newer. "
                  "If not, turn off Encryption on the Dashboard. If Windows asks about the firewall, allow Private networks."),
@@ -692,12 +1033,17 @@ class Window(ctk.CTk):
             self.attributes("-topmost", False)
         self.draw()
 
-    def on_ask(self, who, reply):
-        self.become("ask", who, reply, time.monotonic() + lapad.ASK_SECONDS)
+    def on_ask(self, who, back, reply):
+        self.become("ask", who, back, reply, time.monotonic() + lapad.ASK_SECONDS)
         self.deiconify()
         self.attributes("-topmost", True)
         self.lift()
         self.bell()
+
+    def on_news(self, version):
+        self.newer = version
+        if self.state_now[0] in ("waiting", "connected") and self.where == "Dashboard":
+            self.draw()
 
     def on_note(self, words):
         self.note = words
@@ -709,20 +1055,29 @@ class Window(ctk.CTk):
         try:
             while True:
                 kind, *rest = self.engine.events.get_nowait()
-                if kind in ("ask", "note"):
+                if kind in ("ask", "note", "news"):
                     getattr(self, "on_" + kind)(*rest)
                 else:
                     self.become(kind, *rest)
         except queue.Empty:
             pass
-        self.after(50, self.listen)
+        finally:  # also after a mistake in one of them, or the window would never hear anything again
+            self.after(50, self.listen)
 
     def check_wifi(self):
         self.engine.do(self.engine.moved())
         self.after(5000, self.check_wifi)
 
+    def check_news(self, again=True):
+        if self.settings["news"] == "On":
+            self.engine.do(self.engine.news())
+        if again:
+            self.after(NEWS_HOURS * 3600 * 1000, self.check_news)
+
     def leave(self):
         self.withdraw()
+        if self.saving:
+            self.settings.save()
         try:
             self.engine.do(self.engine.stop()).result(3)  # lets go of the mouse button too
         except Exception:

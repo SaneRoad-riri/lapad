@@ -22,6 +22,7 @@ from pynput import keyboard, mouse
 
 import secure
 
+VERSION = "1.8.0"  # tools/lapad.iss has it too
 PAGE = Path(__file__).with_name("ipad.html")
 ICON = Path(__file__).with_name("art") / "logo.png"
 ASK_SECONDS = 30   # how long the laptop has to answer
@@ -29,6 +30,7 @@ MAX_WRONG = 5      # wrong codes before a new one is made
 MAX_ROUNDS = 3     # new codes before the program gives up and closes
 MAX_WAITING = 4    # devices that may be at the code screen at once
 IDLE = 30 * 60     # seconds without a touch before the iPad is disconnected
+AWAY = 30 * 60     # seconds in which an iPad that was let in may come back without a new code
 IN_FLIGHT = 2      # frames sent but not drawn yet; low keeps the delay low
 
 PRESSURE_CURVE = 0.6  # iPads report normal writing as a light press; below 1 makes lines stronger, 1 changes nothing
@@ -606,10 +608,10 @@ class Terminal:
         print("\n  Too many wrong codes. Someone may be guessing, so this program has closed.", flush=True)
         os._exit(1)
 
-    async def allow(self, who, seconds=ASK_SECONDS):
+    async def allow(self, who, back=False, seconds=ASK_SECONDS):
         while not self.lines.empty():
             self.lines.get()  # an old key press must not count as a yes
-        print(f"\a\n  {who} has the right code. Let it see and control this laptop?")
+        print(f"\a\n  {who} {'was connected before' if back else 'has the right code'}. Let it see and control this laptop?")
         print("  Type y and press Enter to allow, or just Enter to refuse: ", end="", flush=True)
         stop = time.monotonic() + seconds
         while time.monotonic() < stop:
@@ -625,8 +627,10 @@ class App:
         self.certificate, self.renewed = certificate, lambda certificate: None  # only with LaPad's own encryption
         self.pressure = pressure  # 0: the Pencil is a mouse, as games expect. 1: a pen. 2: an extra steady pen
         self.screen, self.url, self.fps, self.private, self.laptop = screen, url, fps, private, laptop
-        self.buttons = tidy_buttons()
+        self.buttons, self.look = tidy_buttons(), {}  # look: the theme and the hand, as the iPad page wants them
         self.busy, self.waiting, self.rounds, self.locked, self.live = False, 0, 0, False, None
+        self.key, self.key_ends = "", 0.0  # lets the iPad that is or was connected come back
+        self.returning, self.closing = False, set()
         self.new_code()
 
     @property
@@ -661,21 +665,42 @@ class App:
         self.announce()
 
     async def disconnect(self):
+        """The person at the laptop wants the iPad gone, so it may not come back by itself."""
+        self.key = ""
         if self.live:
-            await self.live.close()
+            await self.refuse(self.live, "Disconnected on the laptop. Use the code it shows now to connect again.")
 
-    async def set_buttons(self, sets):
-        """Change the buttons, also on an iPad that is connected right now."""
-        self.buttons = sets
+    def knows(self, key):
+        """Is this the iPad that is connected, or was until a moment ago? Its key is too long to guess."""
+        return bool(self.key) and hmac.compare_digest(key.encode(), self.key.encode()) \
+            and (self.live is not None or time.monotonic() < self.key_ends)
+
+    async def make_room(self):
+        """The same iPad is back before the laptop noticed that its old connection is dead, so end that one."""
+        old = self.live
+        if old:
+            self.returning = True
+            task = asyncio.ensure_future(self.refuse(old, "LaPad is open in another tab.", keep=True))
+            self.closing.add(task)  # not waited for, because a dead connection takes long to close
+            task.add_done_callback(self.closing.discard)
+            for _ in range(60):
+                if self.live is not old:
+                    break
+                await asyncio.sleep(0.05)
+            self.returning = False
+
+    async def dress(self, sets, look):
+        """Change the buttons and the look, also on an iPad that is connected right now."""
+        self.buttons, self.look = sets, look
         if self.live and not self.live.closed:
             try:
-                await self.live.send_json({"t": "buttons", "buttons": button_faces(sets)})
+                await self.live.send_json({"t": "buttons", "buttons": button_faces(sets), "look": look})
             except ConnectionError:
                 pass  # the iPad left
 
-    async def ask(self, ws, who):
+    async def ask(self, ws, who, back):
         """Wait for an answer on the laptop, or for the iPad to give up and leave."""
-        answer = asyncio.ensure_future(self.laptop.allow(who))
+        answer = asyncio.ensure_future(self.laptop.allow(who, back))
         left = asyncio.ensure_future(ws.receive())
         try:
             await asyncio.wait((answer, left), return_when=asyncio.FIRST_COMPLETED)
@@ -702,9 +727,10 @@ class App:
             self.announce()
         return False
 
-    async def refuse(self, ws, why):
+    async def refuse(self, ws, why, keep=False):
+        """keep tells the page that it may try again with the key it has."""
         try:
-            await ws.send_json({"t": "no", "why": why})
+            await ws.send_json({"t": "no", "why": why, "keep": keep})
         except ConnectionError:
             pass  # the iPad already left
         await ws.close()
@@ -739,43 +765,52 @@ class App:
     async def talk(self, ws, who):
         """Everything from the code to the goodbye. The caller has already added this iPad to self.waiting."""
         try:
-            if self.busy:
-                return await self.refuse(ws, "The laptop is busy with another connection. Look at the laptop.")
             try:
                 hello = await ws.receive_json(timeout=10)
-                given = str(hello.get("code", ""))[:20]
+                given, key = str(hello.get("code", ""))[:20], str(hello.get("key", ""))[:100]
             except Exception:
                 await ws.close()
                 return ws
-            if self.locked or not self.guess(given):
+            back = not self.locked and self.knows(key)
+            if back:
+                await self.make_room()
+            if self.busy:
+                return await self.refuse(ws, "The laptop is busy with another connection. Look at the laptop.", keep=back)
+            if key and not back:  # not a guess at the code, so it doesn't count as one
+                await asyncio.sleep(1)
+                return await self.refuse(ws, "It has been a while, or LaPad was closed. Use the code the laptop shows now.")
+            if not back and (self.locked or not self.guess(given)):
                 await asyncio.sleep(1)
                 return await self.refuse(ws, "That code didn't match. Check the laptop.")
-            if self.busy:
-                return await self.refuse(ws, "Another device is already connected.")
             self.busy = True
-            self.new_code()  # each code works once
+            if not back:
+                self.new_code()  # each code works once
+                self.key = ""    # and whoever was here before needs a new one too
             try:
-                allowed = await self.ask(ws, who)
+                # Without encryption somebody on the Wi-Fi could have seen the key, so the laptop still has to say yes
+                allowed = back and bool(self.safe) or await self.ask(ws, who, back)
             except BaseException:
                 self.busy = False
                 raise
             if not allowed or ws.closed:
-                self.busy = False
+                self.busy, self.key = False, "" if not allowed and not ws.closed else self.key
                 self.announce()
                 self.laptop.note("The iPad was not connected.")
                 return await self.refuse(ws, "The laptop didn't allow it. Use the new code to try again.")
         finally:
             self.waiting -= 1
         self.rounds, self.live = 0, ws
+        self.key = self.key or secrets.token_urlsafe(32)
         self.laptop.connected(who)
         hands = sender = keeper = None
-        why = "The iPad disconnected."
+        why = "The iPad left. It connects again by itself when you go back to it." if self.safe else \
+            "The iPad left. When you go back to it, just click Allow here."
         try:
             self.screen.part = self.screen.FULL
             hands = Hands(await self.screen.area(), self)
             room = asyncio.Semaphore(IN_FLIGHT)
             await ws.send_json({"t": "ok", "screens": self.screen.count, "private": bool(self.safe),
-                                "buttons": button_faces(self.buttons)})
+                                "buttons": button_faces(self.buttons), "look": self.look, "key": self.key})
             sender = asyncio.create_task(self.send(ws, room))
             keeper = asyncio.create_task(hands.keep())
             touched, jobs = time.monotonic(), deque()
@@ -803,7 +838,8 @@ class App:
                 except (ValueError, KeyError, TypeError, AttributeError, ConnectionError):
                     pass
                 if time.monotonic() - touched > IDLE:
-                    why = "Disconnected, because nobody touched the iPad for a while."
+                    why, self.key = "Disconnected, because nobody touched the iPad for a while.", ""
+                    await self.refuse(ws, "Disconnected, because nobody touched the iPad for a while.")
                     break
         finally:
             for task in (sender, keeper):
@@ -812,9 +848,10 @@ class App:
             if hands:
                 await hands.do(hands.close)
                 hands.thread.shutdown(wait=False)
-            self.busy, self.live = False, None
-            self.announce()
-            self.laptop.note(why)
+            self.busy, self.live, self.key_ends = False, None, time.monotonic() + AWAY
+            if not self.returning:
+                self.announce()
+                self.laptop.note(why if self.key else "The iPad disconnected.")
         return ws
 
     async def send(self, ws, room):

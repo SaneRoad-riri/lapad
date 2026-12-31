@@ -13,7 +13,7 @@
 <link rel="icon" href="art/logo.png"><link rel="apple-touch-icon" href="art/logo.png">
 <style>
 *{box-sizing:border-box}
-:root{--back:#1b1618;--side:#2a181e;--card:#3a262d;--here:#6b2a3c;--main:#a8344f;--text:#eadcdf;--soft:#b8a6ac;--strong:#dc9aa9;--bar:calc(56px + env(safe-area-inset-bottom))}
+:root{--back:#1b1618;--side:#2a181e;--card:#3a262d;--here:#6b2a3c;--main:#a8344f;--text:#eadcdf;--soft:#b8a6ac;--strong:#dc9aa9;--on:#fff4f6;--field:#120e10;--edge:#5a3a45;--bar:calc(56px + env(safe-area-inset-bottom))}
 html,body{margin:0;height:100%;overflow:hidden;overscroll-behavior:none;background:var(--back);color:var(--text);font:17px/1.4 -apple-system,system-ui,sans-serif;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 [hidden]{display:none!important}
 #view{position:fixed;inset:env(safe-area-inset-top) 0 var(--bar);display:grid;grid-template:100%/100%;place-items:center;overflow:hidden;touch-action:none}
@@ -32,14 +32,14 @@ button:focus-visible{outline:2px solid var(--strong);outline-offset:-2px}
 .group{display:flex;flex:none;border-radius:12px;background:var(--card)}
 .group button{display:flex;align-items:center;justify-content:center;gap:8px;height:44px;min-width:46px;padding:0 13px;border-radius:12px}
 .group button:active{background:var(--here)}
-.group button[aria-pressed=true]{background:var(--main);color:#fff4f6}
+.group button[aria-pressed=true]{background:var(--main);color:var(--on)}
 #mine{display:flex;flex:none;gap:10px}
 /* a finger that rests on a key holds it down, so it must not scroll the bar */
 #mine .hold{touch-action:none}
 #mine .on{background:var(--here)}
 #gap{flex:1}
-#text{display:none;flex:1;min-width:140px;height:44px;resize:none;padding:10px 14px;font:17px/1.4 -apple-system,system-ui,sans-serif;border:0;border-radius:12px;outline:0;background:#120e10;color:var(--text);-webkit-user-select:text;user-select:text;white-space:nowrap;overflow:hidden}
-#text::placeholder{color:#9d8a91}
+#text{display:none;flex:1;min-width:140px;height:44px;resize:none;padding:10px 14px;font:17px/1.4 -apple-system,system-ui,sans-serif;border:0;border-radius:12px;outline:0;background:var(--field);color:var(--text);-webkit-user-select:text;user-select:text;white-space:nowrap;overflow:hidden}
+#text::placeholder{color:var(--soft);opacity:.85}
 #rate{flex:none;display:flex;align-items:center;gap:7px;font-size:14px;color:var(--soft)}
 #rate:not([class]){visibility:hidden}
 #rate i{width:8px;height:8px;border-radius:50%;background:#7fbf95}
@@ -56,6 +56,18 @@ button:focus-visible{outline:2px solid var(--strong);outline-offset:-2px}
 .tucked #bar{display:none}
 .tucked #show{display:grid}
 .tucked #view{bottom:0}
+/* left-handed: the bar is mirrored, so that the drawing hand doesn't cover it. Inside a group the order stays */
+.lefty #bar,.lefty #mine{flex-direction:row-reverse}
+.lefty #full{left:auto;right:12px}
+.lefty #show{right:auto;left:12px}
+/* the cat theme */
+.cat #rate i,#rate svg,#cat,#paws{display:none}
+.cat #rate svg{display:block;width:18px;height:18px;color:#7fbf95}
+.cat #rate.s1 svg{color:#e0b566}
+.cat #rate.s2 svg{color:#e8796b}
+.cat #cat{display:block;width:108px;height:108px;color:var(--main);margin-bottom:-8px}
+.cat #door>img{display:none}
+.cat #paws{display:block;position:absolute;inset:0;width:100%;height:100%;color:var(--main);opacity:.13;pointer-events:none;z-index:-1}
 /* make room for Next screen */
 #bar:has(#screen:not([hidden])) #screen span,#bar:has(#screen:not([hidden])) #sets span,#bar:has(#screen:not([hidden])) #rate span{display:none}
 @media (max-width:1120px){#bar .group span,#rate span{display:none}}
@@ -64,20 +76,26 @@ button:focus-visible{outline:2px solid var(--strong);outline-offset:-2px}
 #door img{width:84px;height:84px;border-radius:20px}
 h1{margin:0;font-size:32px;letter-spacing:-.01em}
 p{margin:0;color:var(--soft)}
-input{font:600 34px ui-monospace,monospace;letter-spacing:.2em;text-indent:.2em;text-align:center;width:300px;height:68px;border:1.5px solid #5a3a45;border-radius:16px;outline:0;background:#120e10;color:var(--strong)}
+input{font:600 34px ui-monospace,monospace;letter-spacing:.2em;text-indent:.2em;text-align:center;width:300px;height:68px;border:1.5px solid var(--edge);border-radius:16px;outline:0;background:var(--field);color:var(--strong)}
 input:focus{border-color:var(--strong)}
-#door button{width:300px;height:54px;border-radius:14px;background:var(--main);color:#fff4f6;font-size:18px}
+#door button{width:300px;height:54px;border-radius:14px;background:var(--main);color:var(--on);font-size:18px}
 #why{min-height:1.4em;color:var(--strong);font-weight:600}
+#again{display:none}
+#door.known #again{display:block}
+#door.known .ask,#door.known #tip{display:none}
+/* coming back: the last picture stays, dimmed */
+#door.back{background:color-mix(in srgb,var(--back) 74%,transparent)}
+#door.back>:not(img,#cat,#why){display:none}
 #door.wait .ask,#door.wait #scan,#door.new .ask,#door.old #scan{display:none}
 #door #scan{background:var(--card);color:var(--text)}
-#door.new #scan{background:var(--main);color:#fff4f6}
+#door.new #scan{background:var(--main);color:var(--on)}
 #eye{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
 #lens{position:fixed;inset:0;z-index:3;display:grid;place-items:end center;padding:0 24px calc(40px + env(safe-area-inset-bottom))}
 #lens button{position:relative;width:220px;height:54px;border-radius:14px;background:var(--side)}
-#door.wait #why{font-size:22px}
+#door.wait #why,#door.back #why{font-size:22px}
 #tip{position:absolute;bottom:calc(24px + env(safe-area-inset-bottom));max-width:560px;padding:0 20px;font-size:15px}
 #tip b{color:var(--text);font-weight:600}
-@media (max-height:560px){#tip,#door img{display:none}}
+@media (max-height:560px){#tip,#door img,.cat #cat{display:none}}
 </style>
 </head>
 <body>
@@ -105,6 +123,8 @@ input:focus{border-color:var(--strong)}
 <symbol id="i-full" viewBox="0 0 24 24"><path d="M9 4H5.5A1.5 1.5 0 0 0 4 5.5V9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15M15 20h3.5a1.5 1.5 0 0 0 1.5-1.5V15"/></symbol>
 <symbol id="i-hide" viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></symbol>
 <symbol id="i-show" viewBox="0 0 24 24"><path d="M5 15l7-7 7 7"/></symbol>
+<symbol id="i-cat" viewBox="0 0 96 96"><g fill="currentColor" stroke="none"><path d="M66 82c14 2 22-6 20-17-1-6-8-6-8-1 1 6-3 9-10 8z"/><path d="M24 88c-3-22 4-34 24-34s27 12 24 34z"/><path d="M22 36L21 11c0-3 3-4 5-2l11 9a40 40 0 0 1 22 0l11-9c2-2 5-1 5 2l-1 25c0 15-11 24-26 24S22 51 22 36z"/></g><g stroke="var(--back)" stroke-width="3"><path d="M33 37c1.500 3 6.500 3 8 0M55 37c1.500 3 6.500 3 8 0M43.500 47c1 2.500 3.800 2.500 4.500 0 .7 2.500 3.500 2.500 4.500 0M40 88v-9M56 88v-9"/></g><path d="M46 42.500h4l-2 2.500z" fill="var(--back)" stroke="none"/></symbol>
+<symbol id="i-paw" viewBox="0 0 24 24"><g fill="currentColor" stroke="none"><ellipse cx="5" cy="11.500" rx="2.200" ry="2.900" transform="rotate(-18 5 11.500)"/><ellipse cx="9.500" cy="6.500" rx="2.300" ry="3.200"/><ellipse cx="14.500" cy="6.500" rx="2.300" ry="3.200"/><ellipse cx="19" cy="11.500" rx="2.200" ry="2.900" transform="rotate(18 19 11.500)"/><path d="M12 11.500c3 0 6.200 3.600 6.200 6.300 0 2-1.500 3-3.200 3-1.200 0-1.900-.6-3-.6s-1.800.6-3 .6c-1.700 0-3.200-1-3.200-3 0-2.700 3.200-6.300 6.200-6.300z"/></g></symbol>
 </defs></svg>
 <div id="view"><canvas id="c" width="1600" height="900" aria-label="Your laptop screen"></canvas><canvas id="near" aria-hidden="true"></canvas></div>
 <button id="full" hidden><svg><use href="#i-full"/></svg>Full picture <b></b></button>
@@ -122,16 +142,18 @@ input:focus{border-color:var(--strong)}
   <button data-k="esc">Esc</button><button data-k="left" aria-label="Left"><svg><use href="#i-left"/></svg></button><button data-k="up" aria-label="Up"><svg><use href="#i-up"/></svg></button><button data-k="down" aria-label="Down"><svg><use href="#i-down"/></svg></button><button data-k="right" aria-label="Right"><svg><use href="#i-rt"/></svg></button>
  </div>
  <div class="group" id="screen" hidden><button aria-label="Next screen"><svg><use href="#i-screen"/></svg><span>Next screen</span></button></div>
- <b id="gap"></b><div id="rate"><i></i><span></span></div>
+ <b id="gap"></b><div id="rate"><i></i><svg><use href="#i-paw"/></svg><span></span></div>
  <button id="hide" aria-label="Hide the buttons"><svg><use href="#i-hide"/></svg></button>
 </div>
 <button id="show" aria-label="Show the buttons"><svg><use href="#i-show"/></svg></button>
 <form id="door">
- <img src="art/logo.png" alt="">
+ <svg id="paws" aria-hidden="true"><use href="#i-paw" x="8%" y="12%" width="64" height="64"/><use href="#i-paw" x="17%" y="27%" width="64" height="64"/><use href="#i-paw" x="9%" y="44%" width="64" height="64"/><use href="#i-paw" x="19%" y="62%" width="64" height="64"/><use href="#i-paw" x="84%" y="78%" width="64" height="64"/><use href="#i-paw" x="75%" y="62%" width="64" height="64"/><use href="#i-paw" x="85%" y="46%" width="64" height="64"/><use href="#i-paw" x="76%" y="28%" width="64" height="64"/></svg>
+ <img src="art/logo.png" alt=""><svg id="cat" aria-hidden="true"><use href="#i-cat"/></svg>
  <h1>LaPad</h1>
  <p class="ask">Type the code shown on your laptop.</p>
  <input class="ask" id="code" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="Code">
  <button class="ask">Connect</button>
+ <button type="button" id="again">Reconnect</button>
  <button type="button" id="scan">Scan the code on your laptop</button>
  <p id="why" role="status"></p>
  <p id="tip">Want the whole screen? Tap <b>Share</b>, then <b>Add to Home Screen</b>, and open LaPad from its icon.</p>
@@ -143,13 +165,35 @@ let ws=null,ready=false,right=false,penOnly=false,pinged=0;
 const send=m=>{if(ready&&ws.readyState===1)ws.send(JSON.stringify(m))};
 const toggle=(b,on)=>$(b).setAttribute('aria-pressed',on);
 
+/* the theme and the hand, as chosen on the laptop, and kept here for the next time this page opens.
+   LaPad 1.7 and older don't send them, and then it looks as it always did */
+const PAINT=['back','side','card','here','main','on','text','soft','strong','field','edge'];
+const wear=look=>{const all=document.documentElement,paint=look?.paint||{};
+ for(const n of PAINT)/^#[0-9a-f]{6}$/.test(paint[n])?all.style.setProperty('--'+n,paint[n]):all.style.removeProperty('--'+n);
+ all.classList.toggle('lefty',look?.hand==='Left');all.classList.toggle('cat',look?.cat===true);
+ document.querySelector('[name=theme-color]').content=getComputedStyle(all).getPropertyValue('--back').trim();
+ try{look?localStorage.look=JSON.stringify(look):localStorage.removeItem('look')}catch{}};
+try{wear(JSON.parse(localStorage.look||'null'))}catch{}
+
 /* From GitHub, this page connects straight to the laptop, encrypted, and only to the one whose certificate has the
    fingerprint from the QR code. From the laptop itself it is a plain website and uses a WebSocket. */
 let laptop=null;
 const CODE=/#((?:10|127|192\.168|172\.(?:1[6-9]|2\d|3[01])|169\.254)(?:\.\d{1,3}){2,3}:\d{1,5})\/([\w-]{43})\/(\d{6})$/;
 const far=location.hostname.endsWith('.github.io')||CODE.test(location.hash);
 const read=text=>{const m=CODE.exec(text);if(!m)return false;
- laptop={at:m[1],print:Uint8Array.from(atob(m[2].replace(/-/g,'+').replace(/_/g,'/')),q=>q.charCodeAt(0))};$('code').value=m[3];return true};
+ laptop={at:m[1],print:Uint8Array.from(atob(m[2].replace(/-/g,'+').replace(/_/g,'/')),q=>q.charCodeAt(0))};$('code').value=m[3];laptop.from=[m[1],m[2]];return true};
+
+/* what lets this iPad come back without a new code. It is gone when the tab is closed, and the laptop stops
+   accepting it after a while. LaPad 1.7 and older don't give one, and then nothing comes back by itself */
+let key=null,since=0,timer=0;
+const keep=k=>{key=k;try{k?sessionStorage.setItem('back',JSON.stringify(k)):sessionStorage.removeItem('back')}catch{}};
+/* after switching tabs or apps, a lost Wi-Fi, or a reload of this page */
+const back=()=>{clearTimeout(timer);since=performance.now();again()};
+const again=()=>{if(!key||ready||ws&&ws.readyState<2)return;
+ $('door').hidden=false;$('door').className='back';$('why').textContent='Reconnecting\u2026';
+ if(!document.hidden)join('',key)};
+/* the connection is dead, but the iPad hasn't noticed */
+const cut=()=>{const s=ws;s.onclose();s.close()};
 
 /* WebTransport with the parts of a WebSocket that this page uses. Each message is its length in 4 bytes and its content;
    those from the laptop start with 0 for text or 1 for a picture */
@@ -172,24 +216,39 @@ class Tunnel{
    const body=await take(new DataView(head.buffer).getUint32(0));if(!body)return;
    this.onmessage({data:body[0]?new Blob([body.subarray(1)]):new TextDecoder().decode(body.subarray(1))})}
  }
+ close(){try{this.wt?.close()}catch{}}
  send(text){const body=new TextEncoder().encode(text),all=new Uint8Array(4+body.length);
   new DataView(all.buffer).setUint32(0,body.length);all.set(body,4);this.out.write(all).catch(()=>{})}
 }
 
-function join(code){
+function join(code,known){
+ if(!known)keep(null);
  if(laptop&&!window.WebTransport){$('why').textContent='Update this iPad to iPadOS 26.4 or newer. Or turn off Encryption in LaPad on the laptop.';return}
- $('why').textContent='Now click Allow on your laptop.';$('door').className='wait';ready=false;
- const s=ws=laptop?new Tunnel(laptop):new WebSocket('ws://'+location.host+'/ws');s.binaryType='blob';let why='';
- s.onopen=()=>s.send(JSON.stringify({code}));
+ if(!known){$('why').textContent='Now click Allow on your laptop.';$('door').className='wait'}ready=false;
+ const s=ws=laptop?new Tunnel(laptop):new WebSocket('ws://'+location.host+'/ws');s.binaryType='blob';let why='',may=false;
+ const slow=known&&setTimeout(()=>{if(s===ws&&s.readyState===0)cut()},6000);
+ s.onopen=()=>{s.send(JSON.stringify(known?{key:known.key}:{code}));if(known&&!known.safe)$('why').textContent='Click Allow on your laptop to carry on.'};
  s.onmessage=async e=>{
-  if(typeof e.data==='string'){const m=JSON.parse(e.data);if(m.t==='buttons'){lay(m.buttons);return}if(m.t==='pong'){lag(performance.now()-pinged);return}if(m.t==='ok'){ready=true;$('screen').hidden=m.screens<2;lay(m.buttons);$('door').hidden=true;home();$('code').blur();$('text').placeholder=m.private?'Type on the laptop':'Type on the laptop (not encrypted, so no passwords)';stay()}else why=m.why;return}
-  try{const[head,im]=await Promise.all([e.data.slice(0,8).arrayBuffer(),createImageBitmap(e.data.slice(8,e.data.size,'image/jpeg'))]);paint(im,head);im.close()}finally{send({t:'drawn'})}};
- s.onclose=()=>{if(s!==ws)return;ready=false;active=null;drop();fingers.clear();pinch=null;home();pinged=0;held.clear();typing(false);tuck(false);$('door').className=far?'':'old';ring.style.display='none';$('door').hidden=false;$('why').textContent=why||'Not connected. Check that LaPad is running and both are on the same Wi-Fi, then '+(far?'scan the code it shows now.':'use the code it shows now.');$('code').value=''};
+  if(s!==ws)return;heard=performance.now();
+  if(typeof e.data==='string'){const m=JSON.parse(e.data);if(m.t==='buttons'){lay(m.buttons);wear(m.look);return}if(m.t==='pong'){lag(performance.now()-pinged);return}if(m.t==='ok'){ready=true;pinged=0;keep(m.key?{key:m.key,safe:m.private,from:laptop?.from}:null);$('screen').hidden=m.screens<2;lay(m.buttons);wear(m.look);$('door').hidden=true;home();$('code').blur();$('text').placeholder=m.private?'Type on the laptop':'Type on the laptop (not encrypted, so no passwords)';stay()}else{why=m.why;may=m.keep}return}
+  try{const[head,im]=await Promise.all([e.data.slice(0,8).arrayBuffer(),createImageBitmap(e.data.slice(8,e.data.size,'image/jpeg'))]);if(s===ws)paint(im,head);im.close()}finally{if(s===ws)send({t:'drawn'})}};
+ s.onclose=()=>{if(s!==ws)return;clearTimeout(slow);const was=ready;ws=null;ready=false;active=null;drop();fingers.clear();pinch=null;home();pinged=0;held.clear();typing(false);ring.style.display='none';$('door').hidden=false;
+  if(why&&!may)keep(null);
+  if(key&&!why){ /* try for 20 seconds, or wait until this page is looked at again */
+   if(was)since=performance.now();
+   if(document.hidden||performance.now()-since<20000){$('door').className='back';$('why').textContent='Reconnecting\u2026';timer=setTimeout(again,was?0:1000);return}}
+  tuck(false);$('door').className=(far?'':'old')+(key?' known':'');
+  if(key&&!why)why='Your laptop doesn\u2019t answer. Check that LaPad is running and both are on the same Wi-Fi'+(far?', or scan the code it shows now.':'.');
+  $('why').textContent=why||'Not connected. Check that LaPad is running and both are on the same Wi-Fi, then '+(far?'scan the code it shows now.':'use the code it shows now.');$('code').value=''};
 }
 $('door').onsubmit=e=>{e.preventDefault();if(ws&&ws.readyState<2)return; /* still waiting for the laptop */ join($('code').value.trim())};
+$('again').onclick=back;
 $('door').className=far?'new':'old';
 if(read(location.hash)){history.replaceState(null,'',location.pathname);join($('code').value)}
 else if(!far&&/^#\d{6}$/.test(location.hash)){$('code').value=location.hash.slice(1);history.replaceState(null,'','/');join($('code').value)}
+else{try{key=JSON.parse(sessionStorage.getItem('back'))}catch{}
+ if(key?.from&&!read(`#${key.from[0]}/${key.from[1]}/000000`))keep(null);
+ $('code').value='';if(key)back()}
 /* the camera, for when this was opened from the Home Screen or the laptop has a new code */
 $('scan').onclick=async()=>{let film;
  try{
@@ -210,7 +269,11 @@ $('scan').onclick=async()=>{let film;
 const stay=()=>navigator.wakeLock?.request('screen').catch(()=>{});
 /* how long the laptop takes to answer, pictures on the way included */
 const lag=ms=>{pinged=0;const slow=ms>250?2:ms>100?1:0;$('rate').className='s'+slow;$('rate').lastChild.textContent=['Smooth','A bit slow','Slow'][slow]};
-setInterval(()=>{if(!ready)return;if(pinged){if(performance.now()-pinged>2000)lag(9999);else return}pinged=performance.now();send({t:'ping'})},2000);
+let heard=0,ticked=0;
+setInterval(()=>{const now=performance.now(),slept=now-ticked>4000;ticked=now;if(!ready||document.hidden)return;
+ if(slept){heard=now;pinged=0}
+ if(key&&pinged&&now-heard>6000){cut();return}
+ if(pinged){if(performance.now()-pinged>2000)lag(9999);else return}pinged=performance.now();send({t:'ping'})},2000);
 
 /* zoom: the picture is moved and enlarged here, and the laptop is asked for a sharper picture of the part you see */
 const v=$('view'),near=$('near'),nx=near.getContext('2d',{alpha:false}),FULL=[0,0,1,1],MOST=6;
@@ -322,7 +385,15 @@ const lay=all=>{letAllGo();sets=all;if(!sets[set])set=Object.keys(sets)[0];
   /* a click without a touch, as VoiceOver does */
   b.onclick=e=>{if(!e.detail){send({t:'press',k});send({t:'let go',k})}}}
  $('mine').replaceChildren(...groups)};
-document.addEventListener('visibilitychange',()=>{if(document.hidden)letAllGo()});
+/* back on this page: carry on if the laptop still answers, and connect again if it doesn't */
+const seen=()=>{if(document.hidden){letAllGo();return}
+ if(!ready){back();return}
+ stay();if(!key)return;
+ const s=ws,then=performance.now();heard=pinged=then;send({t:'ping'});
+ setTimeout(()=>{if(s===ws&&ready&&!document.hidden&&heard===then)cut()},2500)};
+document.addEventListener('visibilitychange',seen);
+addEventListener('pageshow',e=>{if(e.persisted)seen()});
+addEventListener('online',()=>{if(!ready)back()});
 
 /* typing: whatever changes in the text box is repeated on the laptop, so autocorrect, paste, dictation and Scribble work too */
 const box=$('text');let sent=[];

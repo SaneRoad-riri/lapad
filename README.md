@@ -16,7 +16,7 @@ LaPad shows your laptop's screen on your iPad and lets you draw, click, scroll a
 - **Type** on the laptop from the iPad's keyboard
 - **Add a second screen** by using the iPad as an extra monitor on Windows
 - **Connect** by scanning a code, then clicking Allow on the laptop
-- **Make it yours** with a dark or light window and five app colors
+- **Make it yours** with eight themes, even one with a cat, for the laptop window and the iPad
 
 > [!WARNING]
 > **Whoever is connected can see and control your laptop.** The connection is encrypted unless you turn that off. Use it on home Wi-Fi only, and read [Safety](#safety) first.
@@ -33,7 +33,7 @@ LaPad shows your laptop's screen on your iPad and lets you draw, click, scroll a
 
 LaPad is now on your desktop and in the Start menu. The files aren't signed, so Windows may show a warning. If the firewall asks, allow **Private networks** only.
 
-To update, run `install-windows.bat` from the new version. To remove LaPad, delete its icons and the folder `%LOCALAPPDATA%\LaPad`.
+LaPad says so on its Dashboard when a new version is out. To update, run `install-windows.bat` from the new version. To remove LaPad, delete its icons and the folder `%LOCALAPPDATA%\LaPad`.
 
 ### Mac (not tested yet)
 
@@ -49,7 +49,7 @@ To update, run `install-windows.bat` from the new version. To remove LaPad, dele
 2. Scan the code with the iPad camera.
 3. On the laptop, click **Allow**. In the Terminal version, type `y` and press Enter.
 
-You get a new code each time the iPad disconnects. If LaPad is still open on the iPad, you can type the six digits there instead of scanning.
+**Switched tabs or apps?** Go back to LaPad on the iPad and it connects again by itself, for up to 30 minutes. If LaPad says **Not encrypted**, you also click **Allow** on the laptop again. After that, or once you close LaPad or click **Disconnect** on the laptop, use the new code. If LaPad is still open on the iPad, you can type the six digits there instead of scanning.
 
 **Older iPad, or no internet?** Turn off **Encryption** on LaPad's Dashboard, and read [Safety](#safety) first. You can then also type the address into Safari.
 
@@ -74,6 +74,12 @@ You get a new code each time the iPad disconnects. If LaPad is still open on the
 Open **Buttons** in the LaPad window on the laptop. Each set holds up to 12 buttons. Click a ready-made one to add it, or **Make my own** and press the keys you want. Changes show up on the iPad right away.
 
 The drawing buttons use the shortcuts of Paint.NET. Other apps may use different keys for some of them, such as the brush size.
+
+### Themes and left-handed layout
+
+Pick a theme under **Appearance**. The iPad changes with it, also while it is connected. It stays dark there, so that the picture of your laptop stands out.
+
+Draw with your left hand? Under **Drawing**, set **The hand you draw with** to **Left**. The bar on the iPad is then mirrored, so your hand doesn't cover the buttons you use most.
 
 ### Pencil pressure (Windows)
 
@@ -149,10 +155,12 @@ LaPad uses [Tailscale](https://tailscale.com) by itself if the laptop has it. Ev
 
 ### What LaPad does to protect you
 
-- Every code works once, and every connection needs a yes on the laptop.
+- Every code works once, and every new device needs a yes on the laptop.
+- An iPad you allowed can come back without asking for 30 minutes after it leaves, only in the same tab and only while encrypted. **Disconnect** on the laptop ends that at once.
 - Only one device can be connected at a time.
 - After 5 wrong codes it makes a new one, and after 15 it stops taking connections.
 - Other websites can't connect to it.
+- To tell you about new versions, it asks GitHub for the list of releases when it opens and twice a day. GitHub sees your internet address, as with any website. LaPad never downloads anything by itself, and you can turn this off under **Appearance**.
 - It disconnects after 30 minutes without a touch.
 - The iPad can type text and press a short list of keys, but not the Windows key, Alt, or shortcuts other than Undo.
 
@@ -167,6 +175,8 @@ LaPad uses [Tailscale](https://tailscale.com) by itself if the laptop has it. Ev
 | Fingers, the button bar and resting your hand | Still being tested |
 | Typing from the iPad | Still being tested |
 | Encryption, new in 1.7 | Works in Chrome with a simulated Windows. Not tried on a real laptop and iPad yet |
+| Connecting again by itself, new in 1.8 | Works in Chrome. Not tried on a real iPad yet |
+| Themes, left-handed layout and the update notice, new in 1.8 | Works in Chrome with a simulated laptop. Not tried on a real laptop and iPad yet |
 | Mac | Not tested yet |
 | Sound | Not in this version |
 
