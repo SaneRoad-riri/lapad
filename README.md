@@ -6,12 +6,11 @@ See your laptop on your iPad and control it with Apple Pencil. No iPad app neede
 
 ## Start it
 
-**Windows:** run `LaPad-Setup.exe`, then open LaPad from the desktop or the Start menu. You don't need Python.
+**Windows:** install [Python 3.10 or newer](https://www.python.org/downloads/) and tick **Add python.exe to PATH**. Then double-click `install-windows.bat`. It puts LaPad on the desktop and in the Start menu, and you can run it again to update. If Windows asks about the firewall, allow **Private networks** only.
 
-- If Windows says it protected your PC, that is because the app isn't signed. Click **More info > Run anyway**.
-- If Windows asks about the firewall, allow **Private networks** only.
+To remove it, delete the LaPad icons and the folder `%LOCALAPPDATA%\LaPad`.
 
-To make `LaPad-Setup.exe` yourself, install Python and [Inno Setup 6](https://jrsoftware.org/isdl.php), then run `tools\build-windows.bat`. If `ISCC` isn't on your PATH, open `tools\lapad.iss` in Inno Setup and press Compile.
+`tools\build-windows.bat` can also make a version for laptops without Python. With [Inno Setup 6](https://jrsoftware.org/isdl.php) on your PATH, it makes an installer too. That version isn't signed, so Windows warns about it.
 
 **Without the app:** you need [Python 3.10 or newer](https://www.python.org/downloads/). On Windows, tick **Add python.exe to PATH** when installing.
 
@@ -28,10 +27,14 @@ You get a new code each time the iPad disconnects.
 ## Use it
 
 - **Pencil:** press to click, drag to draw. Resting your hand does nothing once the Pencil is used.
+- **Pressure (Windows):** in LaPad's **Settings**, set the Pencil to **Pen with pressure**, and use an app and brush that support it, such as the Paintbrush in Paint.NET 5. **Extra steady pen** smooths shaky lines more, but the line trails the Pencil a little. Choose **Mouse** for games. Without the app, start it with `--pressure`.
 - **Fingers:** turn off **Pencil only**. One finger clicks, two fingers scroll.
 - **Right click:** tap the button, then tap the screen.
 - **Keyboard:** tap where the text should go on the laptop, then tap the button and type. Tap it again to close. Dictation, paste, and writing in the text box with the Pencil work too.
 - **Next screen:** shows up if the laptop has more than one screen.
+- **Hide the buttons:** tap the arrow at the right end of the bar. Tap it again to bring them back.
+- **Whole screen, without Safari's bars:** in Safari, tap **Share**, then **Add to Home Screen**, and open LaPad from its icon. You type the code there instead of scanning it. If the laptop's address changes, add it again.
+- **Smooth, A bit slow, Slow:** how quickly the laptop answers right now. With more than one screen it is only a green, yellow or red dot.
 
 The Windows app's **Settings** also has Dark or Light and the app color.
 
@@ -69,6 +72,6 @@ What LaPad does: single-use codes, a yes on the laptop for every connection, one
 
 ## Not in this version
 
-Sound and Pencil pressure.
+Sound.
 
 Files: `lapad.py` is the laptop side, `window.py` is the Windows app around it, `ipad.html` is the page the iPad opens, `art` has the logo and menu pictures, and `tools` makes the installer.

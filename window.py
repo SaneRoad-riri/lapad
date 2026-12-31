@@ -15,6 +15,7 @@ from PIL import Image
 HERE = Path(__file__).parent
 FONT = "Segoe UI"
 PICTURE = {"Sharp": (1600, 70), "Faster": (1280, 55)}  # width and quality
+PENCIL = {"Mouse": 0, "Pen with pressure": 1, "Extra steady pen": 2}
 COLORS = {"Wine": "#a8344f", "Rose": "#a9506b", "Purple": "#7a5ba6", "Blue": "#46719f", "Gray": "#75676d"}
 SAVED = Path(os.environ.get("APPDATA", Path.home())) / "LaPad" / "settings.json"
 
@@ -46,7 +47,8 @@ class Look:
 
 class Settings(dict):
     """The choices on the Settings page, kept for next time."""
-    CHOICES = {"look": ("Dark", "Light"), "color": tuple(COLORS), "picture": tuple(PICTURE)}
+    CHOICES = {"look": ("Dark", "Light"), "color": tuple(COLORS), "picture": tuple(PICTURE),
+               "pencil": tuple(PENCIL)}
 
     def __init__(self):
         super().__init__({k: v[0] for k, v in self.CHOICES.items()})
@@ -119,6 +121,11 @@ class Engine:
             screen = self.app.screen
             screen.width, screen.quality, screen.last = *PICTURE[name], None
 
+    def pencil(self, name):
+        self.options.pressure = PENCIL[name]
+        if self.app:
+            self.app.pressure = PENCIL[name]
+
     # what lapad.App calls, in place of the Terminal
     def waiting(self, app):
         self.events.put(("waiting", app.url, app.code, app.link, app.private))
@@ -155,8 +162,10 @@ class Window(ctk.CTk):
         self.outer = None
         if self.settings["picture"] != "Sharp":  # Sharp also leaves --width and --quality as they were given
             engine.picture(self.settings["picture"])
+        if self.settings["pencil"] != "Mouse":  # Mouse also leaves --pressure as it was given
+            engine.pencil(self.settings["pencil"])
         self.title("LaPad")
-        self.geometry("760x490")
+        self.geometry("760x600")
         self.resizable(False, False)
         if sys.platform == "win32":
             self.iconbitmap(str(HERE / "lapad.ico"))
@@ -306,7 +315,8 @@ class Window(ctk.CTk):
     # the other pages
     def show_settings(self):
         self.text(self.page, "Settings", 26, True).pack(anchor="w", pady=(0, 14))
-        for title, key in (("Brightness", "look"), ("Picture on the iPad", "picture")):
+        for title, key in (("Brightness", "look"), ("Picture on the iPad", "picture"),
+                           ("Apple Pencil works as a", "pencil")):
             row = ctk.CTkFrame(self.box(self.page, title), fg_color="transparent")
             row.pack(fill="x", padx=13, pady=(0, 14))
             for name in Settings.CHOICES[key]:
@@ -325,14 +335,15 @@ class Window(ctk.CTk):
             return
         self.settings[key] = name
         self.settings.save()
-        if key == "picture":
-            self.engine.picture(name)
+        if key in ("picture", "pencil"):
+            getattr(self.engine, key)(name)
         self.draw()
 
     def show_help(self):
         self.text(self.page, "Help", 26, True).pack(anchor="w", pady=(0, 14))
         for title, words in (
                 ("The iPad can't open the page", "Put both on the same Wi-Fi. If Windows asks about the firewall, allow Private networks."),
+                ("Lines don't get thicker when I press", "In Settings choose a pen, and use a brush that supports pressure. For games choose Mouse."),
                 ("It feels slow", "Choose Faster in Settings, and stay close to your Wi-Fi router."),
                 ("My hand clicks things", "Turn on Pencil only in the bar on the iPad."),
                 ("Stay safe", "Use home Wi-Fi only, and don't type passwords unless LaPad says it's encrypted.")):

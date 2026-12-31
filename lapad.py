@@ -3,7 +3,8 @@
 Run:  python lapad.py
 Then open the address it prints in Safari on the iPad (same Wi-Fi).
 """
-import argparse, asyncio, hmac, io, ipaddress, json, os, queue, secrets, socket, subprocess, sys, threading, time, unicodedata
+import argparse, asyncio, hmac, io, ipaddress, json, math, os, queue, secrets, socket, subprocess, sys, threading, time, unicodedata
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -20,12 +21,15 @@ from PIL import Image
 from pynput import keyboard, mouse
 
 PAGE = Path(__file__).with_name("ipad.html")
+ICON = Path(__file__).with_name("art") / "logo.png"
 ASK_SECONDS = 30   # how long the laptop has to answer
 MAX_WRONG = 5      # wrong codes before a new one is made
 MAX_ROUNDS = 3     # new codes before the program gives up and closes
 MAX_WAITING = 4    # devices that may be at the code screen at once
 IDLE = 30 * 60     # seconds without a touch before the iPad is disconnected
 IN_FLIGHT = 2      # frames sent but not drawn yet; low keeps the delay low
+
+PRESSURE_CURVE = 0.6  # iPads report normal writing as a light press; below 1 makes lines stronger, 1 changes nothing
 
 MAX_TEXT = 500     # letters, and also deletes, taken from one message
 
@@ -37,11 +41,12 @@ KEYS = {"esc": K.esc, "enter": K.enter, "space": K.space, "tab": K.tab, "backspa
 
 
 class Screen:
-    """Takes pictures of one monitor. mss must stay on one thread, so it gets its own."""
+    """Takes pictures of one monitor. mss must stay on one thread, so it gets its own.
+    Another one packs them, so the next picture can be taken in the meantime."""
 
     def __init__(self, index, width, quality):
         self.index, self.width, self.quality = index, width, quality
-        self.pool = ThreadPoolExecutor(1)
+        self.pool, self.packer = ThreadPoolExecutor(1), ThreadPoolExecutor(1)
         self.grabber = None
         self.last = None
 
@@ -59,12 +64,17 @@ class Screen:
         self.index, self.last = self.index % self.count + 1, None
         return self._open()
 
-    def _shot(self, force):
+    def _shot(self, force, due):
+        # wait here and not in asyncio, whose naps on Windows can last 16 ms too long
+        time.sleep(max(0, due - time.perf_counter()))
         area = self._open()
         raw = self.grabber.grab(area)
         if not force and raw.raw == self.last:
             return None  # nothing moved, so send nothing
         self.last = raw.raw
+        return raw
+
+    def _pack(self, raw):
         image = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
         if image.width > self.width:
             image = image.resize((self.width, round(image.height * self.width / image.width)), Image.BILINEAR)
@@ -81,8 +91,11 @@ class Screen:
     async def next(self):
         return await self.run(self._next)
 
-    async def shot(self, force=False):
-        return await self.run(self._shot, force)
+    async def shot(self, force=False, due=0.0):
+        return await self.run(self._shot, force, due)
+
+    async def pack(self, raw):
+        return await asyncio.get_running_loop().run_in_executor(self.packer, self._pack, raw)
 
 
 def windows_mover():
@@ -118,6 +131,188 @@ def windows_mover():
     return move
 
 
+class Steady:
+    """Turns the points of one Pencil stroke into a smooth line. Safari sends only about 60 points a second
+    over plain http, and each one shakes a little, so the raw line has corners and an uneven width."""
+    # how firmly slow movement is held steady, and how quickly that lets go as the Pencil speeds up
+    LEVELS = {1: (2.2, 0.018), 2: (1.2, 0.009)}
+    STEP, NEAR = 8, 4        # pixels between filled-in points, and the least worth sending
+    PAUSE = 0.0035           # seconds one point takes to send, so filling in never falls behind
+    LANDING = 0.12           # seconds in which the pressure may only drop, because a landing Pencil hits harder than it draws
+
+    def __init__(self, level, x, y, pressure, tilt_x, tilt_y, stamp):
+        self.floor, self.gain = self.LEVELS[level]
+        self.time, self.speed = stamp / 1000, 0.0
+        self.born, self.low, self.top = self.time, pressure, pressure
+        self.goal = self.now = self.before = self.mid = self.sent = (x, y, pressure, tilt_x, tilt_y)
+        self.home, self.far = (x, y), 0.0  # where it began, and how far from there it has been
+
+    @staticmethod
+    def _part(cutoff, dt):
+        """How much of the way to go in this time, for a filter that lets through changes slower than cutoff (Hz)."""
+        return 1 - math.exp(-2 * math.pi * cutoff * dt)
+
+    @staticmethod
+    def _mix(a, b, part):
+        return tuple(i + (j - i) * part for i, j in zip(a, b))
+
+    def add(self, x, y, pressure, tilt_x, tilt_y, stamp):
+        """The next point from the iPad. Gives the points to draw now."""
+        dt = min(0.05, max(0.004, stamp / 1000 - self.time))
+        self.time = max(self.time, stamp / 1000)
+        self.top = max(self.top, pressure)
+        if self.time - self.born < self.LANDING:
+            pressure = self.low = min(self.low, pressure)
+        new = (x, y, pressure, tilt_x, tilt_y)
+        self.far = max(self.far, math.dist(new[:2], self.home))
+        self.speed += (math.dist(new[:2], self.goal[:2]) / dt - self.speed) * self._part(4, dt)
+        self.goal = new
+        place = self._part(self.floor + self.gain * self.speed, dt)
+        self.before, self.now = self.now, (self._mix(self.now[:2], new[:2], place)
+                                           + self._mix(self.now[2:], new[2:], self._part(3, dt)))
+        # a curve between the middles of each two points, bending towards the point they share, has no corners
+        start, self.mid = self.mid, self._mix(self.before, self.now, 0.5)
+        return self._curve(start, self.before, self.mid, max(1, int(dt / self.PAUSE)))
+
+    def wait(self, seconds):
+        """The Pencil is resting, so let the line catch up with it."""
+        return self.add(*self.goal, (self.time + seconds) * 1000)
+
+    def end(self):
+        """The rest of the line, up to exactly where the Pencil was lifted."""
+        if self.far < 6 and self.time - self.born < 0.3:  # a dot, which is as big as the tap was firm
+            return [self.goal[:2] + (self.top,) + self.now[3:]]
+        goal = self.goal[:2] + self.now[2:]
+        points = self._curve(self.mid, self.now, goal, 12)
+        if self.sent[:2] != goal[:2]:
+            points.append(goal)
+        return points
+
+    def _curve(self, start, bend, stop, most):
+        length = math.dist(start[:2], bend[:2]) + math.dist(bend[:2], stop[:2])
+        count = min(most, max(1, math.ceil(length / self.STEP)))
+        points = []
+        for i in range(1, count + 1):
+            t = i / count
+            point = self._mix(self._mix(start, bend, t), self._mix(bend, stop, t), t)
+            # points closer than this only show the rounding to whole pixels
+            if math.dist(point[:2], self.sent[:2]) >= self.NEAR or abs(point[2] - self.sent[2]) > 0.03:
+                points.append(point)
+                self.sent = point
+        return points
+
+
+class WindowsPen:
+    """A pen that Windows sees as a real one, so drawing apps get pressure and tilt. Needs Windows 10 1809 or newer."""
+    HOVER, TOUCH, DOWN, UPDATE, UP = 0x2, 0x4, 0x10000, 0x20000, 0x40000
+    REPEAT = 0.05  # Windows lifts a pen it hears nothing from for about a second
+
+    def __init__(self):
+        from ctypes import wintypes as w
+
+        class PointerInfo(ctypes.Structure):
+            _fields_ = [("type", w.DWORD), ("id", w.DWORD), ("frame", w.DWORD), ("flags", w.DWORD),
+                        ("source", w.HANDLE), ("window", w.HWND), ("pixel", w.POINT), ("himetric", w.POINT),
+                        ("pixel_raw", w.POINT), ("himetric_raw", w.POINT), ("time", w.DWORD), ("history", w.DWORD),
+                        ("data", ctypes.c_int32), ("keys", w.DWORD), ("counter", ctypes.c_uint64), ("button", ctypes.c_int)]
+
+        class PenInfo(ctypes.Structure):
+            _fields_ = [("pointer", PointerInfo), ("flags", w.DWORD), ("mask", w.DWORD), ("pressure", w.DWORD),
+                        ("rotation", w.DWORD), ("tilt_x", ctypes.c_int32), ("tilt_y", ctypes.c_int32)]
+
+        class Either(ctypes.Union):  # Windows expects room for its touch input, which is 48 bytes more than PointerInfo
+            _fields_ = [("pen", PenInfo), ("size", ctypes.c_byte * (ctypes.sizeof(PointerInfo) + 48))]
+
+        class TypeInfo(ctypes.Structure):
+            _fields_ = [("type", w.DWORD), ("u", Either)]
+
+        self.user = ctypes.WinDLL("user32")  # an older Windows raises AttributeError in the next lines
+        create, self.inject = self.user.CreateSyntheticPointerDevice, self.user.InjectSyntheticPointerInput
+        create.argtypes, create.restype = (w.DWORD, w.ULONG, w.DWORD), w.HANDLE
+        self.inject.argtypes, self.inject.restype = (w.HANDLE, ctypes.POINTER(TypeInfo), w.UINT), w.BOOL
+        self.user.DestroySyntheticPointerDevice.argtypes = (w.HANDLE,)
+        self.user.DestroySyntheticPointerDevice.restype = None
+        self.device = create(3, 1, 3)  # a pen, one of it, without Windows drawing its own ripples
+        if not self.device:
+            raise OSError("Windows did not make a pen")
+        self.info = TypeInfo(3)
+        self.info.u.pen.pointer.type = 3
+        self.touching, self.last, self.line, self.landing = False, 0.0, None, None
+
+    def _send(self, flags):
+        # the same short pause as the mouse, so the drawing app sees every point
+        if sys.version_info >= (3, 11):
+            time.sleep(max(0, self.last + 0.003 - time.perf_counter()))
+        while time.perf_counter() < self.last + 0.003:
+            pass  # older Pythons can only sleep in steps of up to 16 ms on Windows, which is too long here
+        self.last = time.perf_counter()
+        self.info.u.pen.pointer.flags = flags
+        return bool(self.inject(self.device, ctypes.byref(self.info), 1))
+
+    def _aim(self, x, y, pressure, tilt_x, tilt_y):
+        pen, point = self.info.u.pen, self.info.u.pen.pointer.pixel
+        # counted from the corner of all monitors together
+        point.x, point.y = round(x) - self.user.GetSystemMetrics(76), round(y) - self.user.GetSystemMetrics(77)
+        pen.mask = 0x1 | 0x4 | 0x8  # pressure and both tilts are filled in
+        pen.pressure = max(1, round(min(1, max(0, pressure)) ** PRESSURE_CURVE * 1024))
+        pen.tilt_x, pen.tilt_y = (max(-90, min(90, round(t))) for t in (tilt_x, tilt_y))
+
+    def down(self, level, x, y, *feel):
+        """Touch down. The level says how steady the line should be, and feel ends with the time in ms."""
+        self.level, self.landing = level, [(x, y, *feel)]
+        self._aim(x, y, *feel[:3])
+        self.info.u.pen.pressure = 0
+        return self._send(self.HOVER | self.UPDATE)  # arrive above the spot first, as a real pen does
+
+    def _land(self):
+        """Touch the screen once the first few points are in, a little softer than the softest of them. The iPad's first
+        pressure is often too high, which would start the line with a blob."""
+        points, self.landing = self.landing, None
+        x, y, _, tilt_x, tilt_y, stamp = points[0]
+        soft = 0.6 * min(p[2] for p in points)  # the line then grows to its real width
+        self.line = Steady(self.level, x, y, soft, tilt_x, tilt_y, stamp)
+        self.line.top = self.line.low = points[0][2]
+        self._aim(x, y, soft, tilt_x, tilt_y)
+        self.touching = self._send(self.HOVER | self.TOUCH | self.DOWN)
+        for point in points[1:]:
+            self._draw(self.line.add(*point))
+
+    def _draw(self, points):
+        for point in points if self.touching else ():
+            self._aim(*point)
+            self._send(self.HOVER | self.TOUCH | self.UPDATE)
+
+    def move(self, x, y, *feel):
+        if self.landing is None:
+            self._draw(self.line.add(x, y, *feel))
+        else:
+            pressure, tilt_x, tilt_y, stamp = feel
+            self.landing.append((x, y, pressure, tilt_x, tilt_y, stamp))
+            if len(self.landing) == 3:
+                self._land()
+
+    def up(self):
+        if self.landing:
+            self._land()
+        if self.touching:
+            self._draw(self.line.end())
+            self.touching, self.info.u.pen.pressure = False, 0
+            self._send(self.UP)
+
+    def refresh(self):
+        """Say again where the pen is, for when it is held still."""
+        if self.landing and time.perf_counter() - self.last >= self.REPEAT:
+            self._land()
+        if self.touching and time.perf_counter() - self.last >= self.REPEAT:
+            self._draw(self.line.wait(self.REPEAT))
+        if self.touching and time.perf_counter() - self.last >= self.REPEAT:
+            self._send(self.HOVER | self.TOUCH | self.UPDATE)
+
+    def close(self):
+        self.up()
+        self.user.DestroySyntheticPointerDevice(self.device)
+
+
 def windows_typer():
     """Type a character exactly as the iPad sent it, whatever the laptop's keyboard layout or Caps Lock."""
     from ctypes import wintypes
@@ -146,24 +341,64 @@ def windows_typer():
 
 
 class Hands:
-    """Turns messages from the iPad into mouse and key presses."""
+    """Turns messages from the iPad into mouse and key presses. It all happens on one thread, in order,
+    because the short pauses between points would otherwise hold up the pictures."""
 
-    def __init__(self, area):
+    def __init__(self, area, app):
         self.area, self.mouse, self.keys, self.held = area, mouse.Controller(), keyboard.Controller(), None
+        self.thread = ThreadPoolExecutor(1)
+        self.app, self.pen = app, None  # the pen is made the first time it is needed
         self.real_move = windows_mover() if sys.platform == "win32" else None
         self.type_char = windows_typer() if sys.platform == "win32" else self.keys.type
 
-    def move(self, x, y):
+    def do(self, fn, *args):
+        return asyncio.get_running_loop().run_in_executor(self.thread, fn, *args)
+
+    def spot(self, x, y):
         a = self.area
         x, y = min(1, max(0, float(x))), min(1, max(0, float(y)))
-        x, y = a["left"] + round(x * (a["width"] - 1)), a["top"] + round(y * (a["height"] - 1))
+        return a["left"] + x * (a["width"] - 1), a["top"] + y * (a["height"] - 1)
+
+    def move(self, x, y, *feel):
+        """feel is the pressure, both tilts and the time, which only the Pencil sends."""
+        x, y = self.spot(x, y)
+        if self.held == "pen":
+            return self.pen.move(x, y, *map(float, feel))
+        x, y = round(x), round(y)
         if not (self.real_move and self.real_move(x, y)):
             self.mouse.position = (x, y)
 
+    def pen_down(self, x, y, feel):
+        """Start a stroke with pressure. If Windows can't, the answer is False and the mouse does it instead."""
+        if self.pen is None:
+            try:
+                self.pen = WindowsPen()
+            except (AttributeError, OSError):
+                self.pen = False
+        return bool(self.pen) and self.pen.down(self.app.pressure, *self.spot(x, y), *feel)
+
     def release(self):
-        if self.held:
-            self.mouse.release(self.held)
-            self.held = None
+        held, self.held = self.held, None
+        if held == "pen":
+            self.pen.up()
+        elif held:
+            self.mouse.release(held)
+
+    def close(self):
+        """Never leave the button or the pen stuck down."""
+        self.release()
+        if self.pen:
+            self.pen.close()
+
+    async def keep(self):
+        """Keeps a pen that is held still from being lifted."""
+        while True:
+            await asyncio.sleep(WindowsPen.REPEAT)
+            await self.do(self.still)
+
+    def still(self):
+        if self.held == "pen":
+            self.pen.refresh()
 
     def write(self, text, delete):
         """Delete some letters, then type. Autocorrect on the iPad replaces a word this way."""
@@ -175,15 +410,28 @@ class Hands:
             elif unicodedata.category(ch) not in ("Cc", "Cs"):  # no control characters
                 self.type_char(ch)
 
+    def safely(self, m):
+        try:
+            self.handle(m)
+        except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+            pass  # not a message the page sends
+
     def handle(self, m):
         kind = m.get("t")
-        if kind in ("move", "down", "up"):
-            self.move(m["x"], m["y"])
-        elif kind == "path":  # every point the Pencil passed through since the last message
-            for x, y in m["p"]:
-                self.move(x, y)
         if kind == "down":
             self.release()
+            feel = [float(n) for n in m.get("feel", ())]
+            # the right button stays with the mouse, which every app understands
+            if self.app.pressure and sys.platform == "win32" and len(feel) == 4 and not m.get("right") \
+                    and self.pen_down(m["x"], m["y"], feel):
+                self.held = "pen"
+                return
+        if kind in ("move", "down") or kind == "up" and self.held != "pen":  # a pen lifts from where it was
+            self.move(m["x"], m["y"])
+        elif kind == "path":  # every point the Pencil passed through since the last message
+            for x, y, *feel in m["p"]:
+                self.move(x, y, *feel)
+        if kind == "down":
             self.held = mouse.Button.right if m.get("right") else mouse.Button.left
             self.mouse.press(self.held)
         elif kind in ("up", "cancel"):
@@ -253,7 +501,8 @@ class Terminal:
 
 
 class App:
-    def __init__(self, screen, url, fps, private, laptop):
+    def __init__(self, screen, url, fps, private, laptop, pressure=0):
+        self.pressure = pressure  # 0: the Pencil is a mouse, as games expect. 1: a pen. 2: an extra steady pen
         self.screen, self.url, self.fps, self.private, self.laptop = screen, url, fps, private, laptop
         self.busy, self.waiting, self.rounds, self.locked, self.live = False, 0, 0, False, None
         self.new_code()
@@ -320,7 +569,11 @@ class App:
             "Cache-Control": "no-store", "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff",
             "Referrer-Policy": "no-referrer",
             "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+            "img-src 'self'; "
             f"connect-src {self.url.replace('http', 'ws', 1)}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"})
+
+    async def icon(self, _):
+        return web.FileResponse(ICON, headers={"X-Content-Type-Options": "nosniff"})
 
     async def socket(self, request):
         # Only the page this program serves may connect, not some other website open on the same device
@@ -361,14 +614,15 @@ class App:
             self.waiting -= 1
         self.rounds, self.live = 0, ws
         self.laptop.connected(request.remote)
-        hands = sender = None
+        hands = sender = keeper = None
         why = "The iPad disconnected."
         try:
-            hands = Hands(await self.screen.area())
+            hands = Hands(await self.screen.area(), self)
             room = asyncio.Semaphore(IN_FLIGHT)
             await ws.send_json({"t": "ok", "screens": self.screen.count, "private": self.private})
             sender = asyncio.create_task(self.send(ws, room))
-            touched = time.monotonic()
+            keeper = asyncio.create_task(hands.keep())
+            touched, jobs = time.monotonic(), deque()
             async for msg in ws:
                 if msg.type != WSMsgType.TEXT:
                     continue
@@ -377,46 +631,65 @@ class App:
                     if m.get("t") == "drawn":
                         if room._value < IN_FLIGHT:
                             room.release()
+                    elif m.get("t") == "ping":  # the page measures the delay with it
+                        await ws.send_json({"t": "pong"})
                     else:
                         touched = time.monotonic()
                         if m.get("t") == "screen":
-                            hands.release()
+                            await hands.do(hands.release)
                             hands.area = await self.screen.next()
-                        else:
-                            hands.handle(m)
-                except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+                        else:  # carry on at once, but never fall more than 100 messages behind
+                            jobs.append(hands.do(hands.safely, m))
+                            if len(jobs) > 100:
+                                await jobs.popleft()
+                except (ValueError, AttributeError, ConnectionError):
                     pass
                 if time.monotonic() - touched > IDLE:
                     why = "Disconnected, because nobody touched the iPad for a while."
                     break
         finally:
+            for task in (sender, keeper):
+                if task:
+                    task.cancel()
             if hands:
-                hands.release()  # never leave the mouse button stuck down
-            if sender:
-                sender.cancel()
+                await hands.do(hands.close)
+                hands.thread.shutdown(wait=False)
             self.busy, self.live = False, None
             self.announce()
             self.laptop.note(why)
         return ws
 
     async def send(self, ws, room):
-        first = True
+        first, due, packing = True, 0.0, set()
+
+        async def ship(raw):
+            try:
+                await ws.send_bytes(await self.screen.pack(raw))
+            except ConnectionError:
+                pass  # the iPad left
+            except Exception as e:
+                await trouble(e)
+
+        async def trouble(e):
+            self.laptop.note(f"The screen could not be captured: {e}")
+            await ws.close()
+
         try:
             while not ws.closed:
-                start = time.perf_counter()
                 await room.acquire()
-                data = await self.screen.shot(first)
-                if data:
+                raw = await self.screen.shot(first, due)
+                due = max(due + 1 / self.fps, time.perf_counter())
+                if raw:
                     first = False
-                    await ws.send_bytes(data)
+                    task = asyncio.create_task(ship(raw))
+                    packing.add(task)
+                    task.add_done_callback(packing.discard)
                 else:
                     room.release()
-                await asyncio.sleep(max(0.004, 1 / self.fps - (time.perf_counter() - start)))
         except (ConnectionError, asyncio.CancelledError):
             pass
         except Exception as e:
-            self.laptop.note(f"The screen could not be captured: {e}")
-            await ws.close()
+            await trouble(e)
 
 
 def lan_ip():
@@ -452,6 +725,8 @@ def options():
     p.add_argument("--fps", type=int, default=30, help="most pictures per second")
     p.add_argument("--width", type=int, default=1600, help="picture width; lower is faster")
     p.add_argument("--quality", type=int, default=70, help="picture quality, 1 to 95")
+    p.add_argument("--pressure", type=int, nargs="?", choices=(0, 1, 2), const=1, default=0,
+                   help="the Pencil works as a pen with pressure (Windows); 2 is extra steady")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--ip", default=None, help="use this address if the printed one doesn't open")
     return p.parse_args()
@@ -465,9 +740,9 @@ def build(a, laptop):
             raise ValueError
     except ValueError:
         raise SystemExit("For safety this only runs on a private address, such as 192.168.1.5.")
-    app = App(Screen(a.screen, a.width, a.quality), f"http://{ip}:{a.port}", max(1, a.fps), is_tailscale(ip), laptop)
+    app = App(Screen(a.screen, a.width, a.quality), f"http://{ip}:{a.port}", max(1, a.fps), is_tailscale(ip), laptop, a.pressure)
     server = web.Application()
-    server.add_routes([web.get("/", app.page), web.get("/ws", app.socket)])
+    server.add_routes([web.get("/", app.page), web.get("/icon.png", app.icon), web.get("/ws", app.socket)])
     return app, server, ip
 
 
