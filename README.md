@@ -75,3 +75,7 @@ What LaPad does: single-use codes, a yes on the laptop for every connection, one
 Sound.
 
 Files: `lapad.py` is the laptop side, `window.py` is the Windows app around it, `ipad.html` is the page the iPad opens, `art` has the logo and menu pictures, and `tools` makes the installer.
+
+## License
+
+MIT. See `LICENSE`.
