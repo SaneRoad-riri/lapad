@@ -82,16 +82,52 @@ class Screen:
         return await self.run(self._shot, force)
 
 
+def windows_mover():
+    """Move the mouse as real input. Setting the cursor position, which pynput does, lets Windows
+    skip the points in between, and a drawing app may then join up only the start and end."""
+    from ctypes import wintypes
+
+    class MouseInput(ctypes.Structure):
+        _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("data", wintypes.DWORD),
+                    ("flags", wintypes.DWORD), ("time", wintypes.DWORD), ("extra", ctypes.c_size_t)]
+
+    class Input(ctypes.Structure):  # the mouse is the largest kind of input, so no union is needed
+        _fields_ = [("type", wintypes.DWORD), ("mi", MouseInput)]
+
+    user = ctypes.WinDLL("user32")
+    user.SendInput.argtypes, user.SendInput.restype = (wintypes.UINT, ctypes.POINTER(Input), ctypes.c_int), wintypes.UINT
+    # MOVE | MOVE_NOCOALESCE (keep every point) | VIRTUALDESK (all monitors) | ABSOLUTE
+    flags = 0x0001 | 0x2000 | 0x4000 | 0x8000
+
+    last = 0.0
+
+    def move(x, y):
+        nonlocal last
+        # when Wi-Fi delivers many points at once, leave a moment for the drawing app to see each one
+        time.sleep(max(0, last + 0.003 - time.perf_counter()))
+        last = time.perf_counter()
+        left, top, width, height = (user.GetSystemMetrics(i) for i in (76, 77, 78, 79))
+        # Windows wants 0 to 65535 across all monitors; rounding up lands on the exact pixel
+        dx, dy = -(-(x - left) * 65536 // width), -(-(y - top) * 65536 // height)
+        event = Input(0, MouseInput(dx, dy, 0, flags, 0, 0))
+        return user.SendInput(1, ctypes.byref(event), ctypes.sizeof(Input)) == 1
+
+    return move
+
+
 class Hands:
     """Turns messages from the iPad into mouse and key presses."""
 
     def __init__(self, area):
         self.area, self.mouse, self.keys, self.held = area, mouse.Controller(), keyboard.Controller(), None
+        self.real_move = windows_mover() if sys.platform == "win32" else None
 
     def move(self, x, y):
         a = self.area
         x, y = min(1, max(0, float(x))), min(1, max(0, float(y)))
-        self.mouse.position = (a["left"] + round(x * (a["width"] - 1)), a["top"] + round(y * (a["height"] - 1)))
+        x, y = a["left"] + round(x * (a["width"] - 1)), a["top"] + round(y * (a["height"] - 1))
+        if not (self.real_move and self.real_move(x, y)):
+            self.mouse.position = (x, y)
 
     def release(self):
         if self.held:
@@ -102,6 +138,9 @@ class Hands:
         kind = m.get("t")
         if kind in ("move", "down", "up"):
             self.move(m["x"], m["y"])
+        elif kind == "path":  # every point the Pencil passed through since the last message
+            for x, y in m["p"]:
+                self.move(x, y)
         if kind == "down":
             self.release()
             self.held = mouse.Button.right if m.get("right") else mouse.Button.left

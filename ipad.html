@@ -63,12 +63,17 @@ const stay=()=>navigator.wakeLock?.request('screen').catch(()=>{});
 setInterval(()=>{$('rate').textContent=ready?frames+' fps':'';frames=0},1000);
 
 /* one pointer drives the mouse; two fingers scroll */
-let active=null,fingers=new Map(),lastY=0,queued=null;
+let active=null,fingers=new Map(),lastY=0,queued=[];
 const at=e=>{const b=c.getBoundingClientRect();return{x:(e.clientX-b.left)/b.width,y:(e.clientY-b.top)/b.height}};
 const show=e=>{ring.style.cssText=`display:block;left:${e.clientX}px;top:${e.clientY}px`};
-const flush=()=>{if(queued){send(queued);queued=null}};
-/* send at most one move per screen refresh, always the newest */
-const move=p=>{if(!queued)requestAnimationFrame(flush);queued={t:'move',...p}};
+/* at most 60 points a message, to stay under the laptop's size limit */
+const flush=()=>{while(queued.length)send({t:'path',p:queued.splice(0,60)})};
+/* send once per screen refresh: every point while drawing, so curves stay round, and only the newest while hovering */
+const round=n=>Math.round(n*1e5)/1e5;
+const move=e=>{if(!queued.length)requestAnimationFrame(flush);
+ if(active===null)queued=[];
+ const all=active!==null&&e.getCoalescedEvents?.()||[];
+ for(const q of all.length?all:[e]){const p=at(q);queued.push([round(p.x),round(p.y)])}};
 const midY=()=>[...fingers.values()].reduce((a,b)=>a+b,0)/fingers.size;
 const v=$('view');
 v.addEventListener('pointerdown',e=>{e.preventDefault();
@@ -76,10 +81,10 @@ v.addEventListener('pointerdown',e=>{e.preventDefault();
  if(active!==null)return;
  /* resting your hand should not click once the Pencil is in use */
  if(e.pointerType==='pen'&&!penOnly){penOnly=true;toggle('pen',true);fingers.clear()}
- active=e.pointerId;v.setPointerCapture(e.pointerId);show(e);queued=null;send({t:'down',...at(e),right:right||e.button===2});if(right){right=false;toggle('right',false)}});
+ active=e.pointerId;v.setPointerCapture(e.pointerId);show(e);queued=[];send({t:'down',...at(e),right:right||e.button===2});if(right){right=false;toggle('right',false)}});
 v.addEventListener('pointermove',e=>{
  if(fingers.has(e.pointerId)){fingers.set(e.pointerId,e.clientY);if(fingers.size===2){const y=midY(),n=Math.trunc((y-lastY)/24);if(n){send({t:'scroll',dy:n});lastY+=n*24}return}}
- if(e.pointerId===active||(active===null&&e.pointerType!=='touch')){show(e);move(at(e))}});
+ if(e.pointerId===active||(active===null&&e.pointerType!=='touch')){show(e);move(e)}});
 const end=e=>{fingers.delete(e.pointerId);if(e.pointerId!==active)return;active=null;flush();send({t:e.type==='pointerup'?'up':'cancel',...at(e)})};
 v.addEventListener('pointerup',end);v.addEventListener('pointercancel',end);
 for(const n of['touchstart','touchmove','gesturestart','contextmenu','dblclick'])v.addEventListener(n,e=>e.preventDefault(),{passive:false});
