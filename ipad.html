@@ -15,6 +15,9 @@ canvas{max-width:100%;max-height:100%;touch-action:none;display:block}
 #bar{position:fixed;inset:auto 0 0;height:60px;display:flex;gap:8px;align-items:center;padding:6px 12px;background:#7d0019;overflow-x:auto}
 button{font:500 16px -apple-system,system-ui,sans-serif;min-height:46px;min-width:46px;padding:0 14px;border:1.5px solid #fffbf0;border-radius:6px;background:none;color:inherit;white-space:nowrap;touch-action:manipulation}
 button:active,button[aria-pressed=true]{background:#fffbf0;color:#7d0019}
+#typing{position:fixed;inset:auto 0 60px;display:flex;gap:8px;padding:8px 12px;background:#7d0019}
+#typing[hidden]{display:none}
+textarea{flex:1;height:46px;resize:none;padding:9px 12px;font:18px/1.4 -apple-system,system-ui,sans-serif;border:0;border-radius:6px;background:#fffbf0;color:#1c0508;-webkit-user-select:text;user-select:text}
 #gap{flex:1}
 #door{position:fixed;inset:0;display:grid;place-content:center;gap:14px;text-align:center;padding:24px;background:#fffbf0;color:#7d0019;z-index:2}
 #door[hidden]{display:none}
@@ -27,10 +30,12 @@ input{font:600 34px ui-monospace,monospace;letter-spacing:.2em;text-align:center
 <body>
 <div id="view"><canvas id="c" width="1600" height="900" aria-label="Your laptop screen"></canvas></div>
 <div id="ring"></div>
+<div id="typing" hidden><textarea id="text" rows="1" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Type on the laptop"></textarea></div>
 <div id="bar">
+ <button id="keys" aria-pressed="false">Keyboard</button>
  <button id="right" aria-pressed="false">Right click</button>
  <button id="pen" aria-pressed="false">Pencil only</button>
- <button data-k="esc">Esc</button><button data-k="enter">Enter</button><button data-k="space">Space</button><button data-k="undo">Undo</button>
+ <button data-k="esc">Esc</button><button data-k="enter">Enter</button><button data-k="space">Space</button><button data-k="backspace" aria-label="Backspace">⌫</button><button data-k="undo">Undo</button>
  <button data-k="left" aria-label="Left">←</button><button data-k="up" aria-label="Up">↑</button><button data-k="down" aria-label="Down">↓</button><button data-k="right" aria-label="Right">→</button>
  <button id="screen" hidden>Next screen</button><span id="gap"></span><span id="rate"></span>
 </div>
@@ -48,22 +53,22 @@ const send=m=>{if(ready&&ws.readyState===1)ws.send(JSON.stringify(m))};
 const toggle=(b,on)=>$(b).setAttribute('aria-pressed',on);
 
 function join(code){
- $('why').textContent='Now type y on your laptop to allow this iPad.';ready=false;
+ $('why').textContent='Now allow this iPad on your laptop.';ready=false;
  const s=ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');s.binaryType='blob';let why='';
  s.onopen=()=>s.send(JSON.stringify({code}));
  s.onmessage=async e=>{
-  if(typeof e.data==='string'){const m=JSON.parse(e.data);if(m.t==='ok'){ready=true;$('screen').hidden=m.screens<2;$('door').hidden=true;$('code').blur();stay()}else why=m.why;return}
+  if(typeof e.data==='string'){const m=JSON.parse(e.data);if(m.t==='ok'){ready=true;$('screen').hidden=m.screens<2;$('door').hidden=true;$('code').blur();$('text').placeholder=m.private?'Tap where the text goes on the laptop, then type here':'Type here. Not encrypted, so no passwords';stay()}else why=m.why;return}
   try{const im=await createImageBitmap(e.data);if(c.width!==im.width||c.height!==im.height){c.width=im.width;c.height=im.height}x.drawImage(im,0,0);im.close();frames++}finally{send({t:'drawn'})}};
- s.onclose=()=>{if(s!==ws)return;ready=false;active=null;ring.style.display='none';$('door').hidden=false;$('why').textContent=why||'Not connected. Check that the program is running, then use the code it shows now.';$('code').value=''};
+ s.onclose=()=>{if(s!==ws)return;ready=false;active=null;typing(false);ring.style.display='none';$('door').hidden=false;$('why').textContent=why||'Not connected. Check that the program is running, then use the code it shows now.';$('code').value=''};
 }
-$('door').onsubmit=e=>{e.preventDefault();join($('code').value.trim())};
+$('door').onsubmit=e=>{e.preventDefault();if(ws&&ws.readyState<2)return; /* still waiting for the laptop */ join($('code').value.trim())};
 if(/^#\d{6}$/.test(location.hash)){$('code').value=location.hash.slice(1);history.replaceState(null,'','/');join($('code').value)}
 /* keep the iPad awake where the browser allows it */
 const stay=()=>navigator.wakeLock?.request('screen').catch(()=>{});
 setInterval(()=>{$('rate').textContent=ready?frames+' fps':'';frames=0},1000);
 
 /* one pointer drives the mouse; two fingers scroll */
-let active=null,fingers=new Map(),lastY=0,queued=[];
+let spot=0,active=null,fingers=new Map(),lastY=0,queued=[];
 const at=e=>{const b=c.getBoundingClientRect();return{x:(e.clientX-b.left)/b.width,y:(e.clientY-b.top)/b.height}};
 const show=e=>{ring.style.cssText=`display:block;left:${e.clientX}px;top:${e.clientY}px`};
 /* at most 60 points a message, to stay under the laptop's size limit */
@@ -81,7 +86,7 @@ v.addEventListener('pointerdown',e=>{e.preventDefault();
  if(active!==null)return;
  /* resting your hand should not click once the Pencil is in use */
  if(e.pointerType==='pen'&&!penOnly){penOnly=true;toggle('pen',true);fingers.clear()}
- active=e.pointerId;v.setPointerCapture(e.pointerId);show(e);queued=[];send({t:'down',...at(e),right:right||e.button===2});if(right){right=false;toggle('right',false)}});
+ active=e.pointerId;if($('typing').hidden)spot=e.clientY/v.clientHeight;v.setPointerCapture(e.pointerId);show(e);queued=[];fresh();send({t:'down',...at(e),right:right||e.button===2});if(right){right=false;toggle('right',false)}});
 v.addEventListener('pointermove',e=>{
  if(fingers.has(e.pointerId)){fingers.set(e.pointerId,e.clientY);if(fingers.size===2){const y=midY(),n=Math.trunc((y-lastY)/24);if(n){send({t:'scroll',dy:n});lastY+=n*24}return}}
  if(e.pointerId===active||(active===null&&e.pointerType!=='touch')){show(e);move(e)}});
@@ -89,10 +94,41 @@ const end=e=>{fingers.delete(e.pointerId);if(e.pointerId!==active)return;active=
 v.addEventListener('pointerup',end);v.addEventListener('pointercancel',end);
 for(const n of['touchstart','touchmove','gesturestart','contextmenu','dblclick'])v.addEventListener(n,e=>e.preventDefault(),{passive:false});
 
-$('screen').onclick=()=>{ring.style.display='none';send({t:'screen'})};
+$('screen').onclick=()=>{fresh();ring.style.display='none';send({t:'screen'})};
 $('right').onclick=()=>toggle('right',right=!right);
 $('pen').onclick=()=>{toggle('pen',penOnly=!penOnly);fingers.clear()};
-document.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>send({t:'key',k:b.dataset.k}));
+document.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>{fresh();send({t:'key',k:b.dataset.k})});
+
+/* typing: whatever changes in the text box is repeated on the laptop, so autocorrect, paste, dictation and Scribble work too */
+const box=$('text');let sent=[];
+/* once the laptop's cursor may have moved, what was typed before can no longer be edited from here */
+const fresh=()=>{sync();sent=[];box.value=''};
+/* Windows apps expect the plain quotes a real keyboard types */
+const plain=t=>t.replace(/[\u2018\u2019]/g,"'").replace(/[\u201c\u201d]/g,'"');
+const sync=()=>{const now=Array.from(plain(box.value));let same=0;
+ while(same<sent.length&&same<now.length&&sent[same]===now[same])same++;
+ let del=sent.length-same;const add=now.slice(same);sent=now;
+ for(;del>500;del-=500)send({t:'text',del:500});
+ if(del||add.length)send({t:'text',del,s:add.splice(0,500).join('')});
+ while(add.length)send({t:'text',s:add.splice(0,500).join('')});
+ if(now.includes('\n')){sent=[];box.value=''}};
+box.addEventListener('input',e=>{if(!e.isComposing)sync()});
+box.addEventListener('compositionend',sync);
+const NAMED={Escape:'esc',Tab:'tab',ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right'};
+box.addEventListener('keydown',e=>{if(e.isComposing)return;
+ const k=NAMED[e.key]||(e.key==='Backspace'&&!box.value&&'backspace');
+ if(k){e.preventDefault();fresh();send({t:'key',k})}});
+/* the iPad keyboard covers the lower half, so lift the bars above it and slide the picture up to the last place touched */
+const vv=window.visualViewport;
+const fit=()=>{const open=!$('typing').hidden,kb=open?Math.max(0,innerHeight-vv.height-vv.offsetTop):0;
+ $('bar').style.bottom=kb+'px';$('typing').style.bottom=kb+60+'px';
+ const full=v.clientHeight,seen=full-kb-(open?62:0);
+ v.style.transform=open?`translateY(${-Math.min(full-seen,Math.max(0,spot*full-seen/2))}px)`:'';ring.style.display='none'};
+const typing=on=>{fresh();$('typing').hidden=!on;toggle('keys',on);on?box.focus():box.blur();fit()};
+$('keys').onclick=()=>typing($('typing').hidden);
+vv.addEventListener('resize',fit);vv.addEventListener('scroll',()=>{if(!$('typing').hidden)scrollTo(0,0)});
+/* keep the keyboard open while the other buttons are used */
+$('bar').addEventListener('mousedown',e=>e.preventDefault());
 </script>
 </body>
 </html>

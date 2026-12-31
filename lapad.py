@@ -3,7 +3,7 @@
 Run:  python lapad.py
 Then open the address it prints in Safari on the iPad (same Wi-Fi).
 """
-import argparse, asyncio, hmac, io, ipaddress, json, os, queue, secrets, socket, subprocess, sys, threading, time
+import argparse, asyncio, hmac, io, ipaddress, json, os, queue, secrets, socket, subprocess, sys, threading, time, unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -20,13 +20,16 @@ from PIL import Image
 from pynput import keyboard, mouse
 
 PAGE = Path(__file__).with_name("ipad.html")
+ASK_SECONDS = 30   # how long the laptop has to answer
 MAX_WRONG = 5      # wrong codes before a new one is made
 MAX_ROUNDS = 3     # new codes before the program gives up and closes
 MAX_WAITING = 4    # devices that may be at the code screen at once
 IDLE = 30 * 60     # seconds without a touch before the iPad is disconnected
 IN_FLIGHT = 2      # frames sent but not drawn yet; low keeps the delay low
 
-# The iPad can only press these keys, nothing else
+MAX_TEXT = 500     # letters, and also deletes, taken from one message
+
+# The iPad can type text and press these keys. No Windows key, Alt, or other shortcuts
 K = keyboard.Key
 KEYS = {"esc": K.esc, "enter": K.enter, "space": K.space, "tab": K.tab, "backspace": K.backspace,
         "up": K.up, "down": K.down, "left": K.left, "right": K.right,
@@ -115,12 +118,40 @@ def windows_mover():
     return move
 
 
+def windows_typer():
+    """Type a character exactly as the iPad sent it, whatever the laptop's keyboard layout or Caps Lock."""
+    from ctypes import wintypes
+
+    class KeyInput(ctypes.Structure):
+        _fields_ = [("vk", wintypes.WORD), ("scan", wintypes.WORD), ("flags", wintypes.DWORD),
+                    ("time", wintypes.DWORD), ("extra", ctypes.c_size_t)]
+
+    class Either(ctypes.Union):  # Windows checks the size, which is that of its mouse input
+        _fields_ = [("ki", KeyInput), ("size", ctypes.c_byte * (32 if ctypes.sizeof(ctypes.c_void_p) == 8 else 24))]
+
+    class Input(ctypes.Structure):
+        _fields_ = [("type", wintypes.DWORD), ("u", Either)]
+
+    user = ctypes.WinDLL("user32")
+    user.SendInput.argtypes, user.SendInput.restype = (wintypes.UINT, ctypes.c_void_p, ctypes.c_int), wintypes.UINT
+
+    def type_char(ch):
+        raw = ch.encode("utf-16-le")  # an emoji is two units, sent together
+        units = [int.from_bytes(raw[i:i + 2], "little") for i in range(0, len(raw), 2)]
+        # 1 = keyboard; 0x4 = UNICODE, 0x2 = KEYUP
+        events = [Input(1, Either(ki=KeyInput(0, u, 0x4 | up, 0, 0))) for up in (0, 0x2) for u in units]
+        user.SendInput(len(events), (Input * len(events))(*events), ctypes.sizeof(Input))
+
+    return type_char
+
+
 class Hands:
     """Turns messages from the iPad into mouse and key presses."""
 
     def __init__(self, area):
         self.area, self.mouse, self.keys, self.held = area, mouse.Controller(), keyboard.Controller(), None
         self.real_move = windows_mover() if sys.platform == "win32" else None
+        self.type_char = windows_typer() if sys.platform == "win32" else self.keys.type
 
     def move(self, x, y):
         a = self.area
@@ -133,6 +164,16 @@ class Hands:
         if self.held:
             self.mouse.release(self.held)
             self.held = None
+
+    def write(self, text, delete):
+        """Delete some letters, then type. Autocorrect on the iPad replaces a word this way."""
+        for _ in range(max(0, min(MAX_TEXT, int(delete)))):
+            self.keys.tap(K.backspace)
+        for ch in str(text)[:MAX_TEXT]:
+            if ch in "\n\t":
+                self.keys.tap(K.enter if ch == "\n" else K.tab)
+            elif unicodedata.category(ch) not in ("Cc", "Cs"):  # no control characters
+                self.type_char(ch)
 
     def handle(self, m):
         kind = m.get("t")
@@ -149,6 +190,8 @@ class Hands:
             self.release()
         elif kind == "scroll":
             self.mouse.scroll(0, max(-5, min(5, int(m["dy"]))))
+        elif kind == "text":
+            self.write(m.get("s", ""), m.get("del", 0))
         elif kind == "key" and m.get("k") in KEYS:
             combo = KEYS[m["k"]]
             combo = combo if isinstance(combo, tuple) else (combo,)
@@ -159,8 +202,9 @@ class Hands:
                 self.keys.release(k)
 
 
-class Laptop:
-    """Asks the person at the laptop. No answer, or no keyboard to answer with, means no."""
+class Terminal:
+    """Shows what is happening and asks the person at the laptop, in a plain text window.
+    No answer, or no keyboard to answer with, means no. The Windows app has its own, in window.py."""
 
     def __init__(self):
         self.lines = queue.Queue()
@@ -170,7 +214,31 @@ class Laptop:
         for line in sys.stdin or ():
             self.lines.put(line.strip().lower())
 
-    async def allow(self, who, seconds=30):
+    def waiting(self, app):
+        print(f"\n  On your iPad, open:  {app.url}\n  Code:                {app.code}\n")
+        try:
+            import qrcode
+            q = qrcode.QRCode(border=2)
+            q.add_data(app.link)
+            q.print_ascii(invert=True)
+            print("  Or scan this with the iPad camera.")
+        except Exception:
+            pass
+        print("  Encrypted with Tailscale." if app.private else
+              "  NOT ENCRYPTED: use your home Wi-Fi only. See Safety in README.md.")
+        print("  Press Ctrl+C here to stop.\n", flush=True)
+
+    def connected(self, who):
+        print("iPad connected.", flush=True)
+
+    def note(self, text):
+        print(f"\n  {text}", flush=True)
+
+    def locked(self):
+        print("\n  Too many wrong codes. Someone may be guessing, so this program has closed.", flush=True)
+        os._exit(1)
+
+    async def allow(self, who, seconds=ASK_SECONDS):
         while not self.lines.empty():
             self.lines.get()  # an old key press must not count as a yes
         print(f"\a\n  {who} has the right code. Let it see and control this laptop?")
@@ -185,27 +253,42 @@ class Laptop:
 
 
 class App:
-    def __init__(self, screen, url, fps, private):
-        self.screen, self.url, self.fps, self.private = screen, url, fps, private
-        self.busy, self.waiting, self.rounds, self.laptop = False, 0, 0, Laptop()
+    def __init__(self, screen, url, fps, private, laptop):
+        self.screen, self.url, self.fps, self.private, self.laptop = screen, url, fps, private, laptop
+        self.busy, self.waiting, self.rounds, self.locked, self.live = False, 0, 0, False, None
         self.new_code()
+
+    @property
+    def link(self):
+        return f"{self.url}/#{self.code}"
 
     def new_code(self):
         self.code, self.wrong = f"{secrets.randbelow(10**6):06d}", 0
 
     def announce(self):
-        print(f"\n  On your iPad, open:  {self.url}\n  Code:                {self.code}\n")
+        self.laptop.waiting(self)
+
+    def unlock(self):
+        """Only the person at the laptop can do this."""
+        self.locked, self.rounds = False, 0
+        self.new_code()
+        self.announce()
+
+    async def disconnect(self):
+        if self.live:
+            await self.live.close()
+
+    async def ask(self, ws, who):
+        """Wait for an answer on the laptop, or for the iPad to give up and leave."""
+        answer = asyncio.ensure_future(self.laptop.allow(who))
+        left = asyncio.ensure_future(ws.receive())
         try:
-            import qrcode
-            q = qrcode.QRCode(border=2)
-            q.add_data(f"{self.url}/#{self.code}")
-            q.print_ascii(invert=True)
-            print("  Or scan this with the iPad camera.")
-        except Exception:
-            pass
-        print("  Encrypted with Tailscale." if self.private else
-              "  NOT ENCRYPTED: use your home Wi-Fi only. See Safety in README.md.")
-        print("  Press Ctrl+C here to stop.\n", flush=True)
+            await asyncio.wait((answer, left), return_when=asyncio.FIRST_COMPLETED)
+            return not left.done() and answer.result()
+        finally:
+            for task in (answer, left):
+                task.cancel()
+            await asyncio.gather(answer, left, return_exceptions=True)
 
     def guess(self, given):
         """Right or wrong is counted at once, so many guesses at the same moment gain nothing."""
@@ -215,15 +298,20 @@ class App:
         if self.wrong >= MAX_WRONG:
             self.rounds += 1
             if self.rounds >= MAX_ROUNDS:
-                print("\n  Too many wrong codes. Someone may be guessing, so this program has closed.", flush=True)
-                os._exit(1)
-            print("\n  Too many wrong codes, so here is a new one.")
+                self.locked = True
+                self.new_code()
+                self.laptop.locked()
+                return False
+            self.laptop.note("Too many wrong codes, so here is a new one.")
             self.new_code()
             self.announce()
         return False
 
     async def refuse(self, ws, why):
-        await ws.send_json({"t": "no", "why": why})
+        try:
+            await ws.send_json({"t": "no", "why": why})
+        except ConnectionError:
+            pass  # the iPad already left
         await ws.close()
         return ws
 
@@ -238,19 +326,21 @@ class App:
         # Only the page this program serves may connect, not some other website open on the same device
         if request.headers.get("Origin") != self.url or "http://" + request.host != self.url:
             raise web.HTTPForbidden()
-        if self.busy or self.waiting >= MAX_WAITING:
+        if self.locked or self.waiting >= MAX_WAITING:
             raise web.HTTPServiceUnavailable()
         self.waiting += 1
         try:
             ws = web.WebSocketResponse(heartbeat=5, max_msg_size=4096, compress=False)
             await ws.prepare(request)
+            if self.busy:
+                return await self.refuse(ws, "The laptop is busy with another connection. Look at the laptop.")
             try:
                 hello = await ws.receive_json(timeout=10)
                 given = str(hello.get("code", ""))[:20]
             except Exception:
                 await ws.close()
                 return ws
-            if not self.guess(given):
+            if self.locked or not self.guess(given):
                 await asyncio.sleep(1)
                 return await self.refuse(ws, "That code didn't match. Check the laptop.")
             if self.busy:
@@ -258,24 +348,25 @@ class App:
             self.busy = True
             self.new_code()  # each code works once
             try:
-                allowed = await self.laptop.allow(request.remote)
+                allowed = await self.ask(ws, request.remote)
             except BaseException:
                 self.busy = False
                 raise
             if not allowed or ws.closed:
                 self.busy = False
-                print("  Refused.", flush=True)
                 self.announce()
+                self.laptop.note("The iPad was not connected.")
                 return await self.refuse(ws, "The laptop didn't allow it. Use the new code to try again.")
         finally:
             self.waiting -= 1
-        self.rounds = 0
-        print("iPad connected.", flush=True)
+        self.rounds, self.live = 0, ws
+        self.laptop.connected(request.remote)
         hands = sender = None
+        why = "The iPad disconnected."
         try:
             hands = Hands(await self.screen.area())
             room = asyncio.Semaphore(IN_FLIGHT)
-            await ws.send_json({"t": "ok", "screens": self.screen.count})
+            await ws.send_json({"t": "ok", "screens": self.screen.count, "private": self.private})
             sender = asyncio.create_task(self.send(ws, room))
             touched = time.monotonic()
             async for msg in ws:
@@ -296,16 +387,16 @@ class App:
                 except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
                     pass
                 if time.monotonic() - touched > IDLE:
-                    print("Nobody touched the iPad for a while.")
+                    why = "Disconnected, because nobody touched the iPad for a while."
                     break
         finally:
             if hands:
                 hands.release()  # never leave the mouse button stuck down
             if sender:
                 sender.cancel()
-            self.busy = False
-            print("iPad disconnected.", flush=True)
+            self.busy, self.live = False, None
             self.announce()
+            self.laptop.note(why)
         return ws
 
     async def send(self, ws, room):
@@ -324,7 +415,7 @@ class App:
         except (ConnectionError, asyncio.CancelledError):
             pass
         except Exception as e:
-            print("The screen could not be captured:", e, flush=True)
+            self.laptop.note(f"The screen could not be captured: {e}")
             await ws.close()
 
 
@@ -341,7 +432,8 @@ def lan_ip():
 def tailscale_ip():
     """This laptop's address on your private Tailscale network, if you use it."""
     try:
-        out = subprocess.run(["tailscale", "ip", "-4"], capture_output=True, text=True, timeout=5).stdout.split()
+        out = subprocess.run(["tailscale", "ip", "-4"], capture_output=True, text=True, timeout=5,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.split()
         return next((i for i in out if is_tailscale(i)), None)
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -354,7 +446,7 @@ def is_tailscale(ip):
         return False
 
 
-def main():
+def options():
     p = argparse.ArgumentParser(description="Show and control this laptop from an iPad.")
     p.add_argument("--screen", type=int, default=1, help="which monitor, starting at 1")
     p.add_argument("--fps", type=int, default=30, help="most pictures per second")
@@ -362,16 +454,26 @@ def main():
     p.add_argument("--quality", type=int, default=70, help="picture quality, 1 to 95")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--ip", default=None, help="use this address if the printed one doesn't open")
-    a = p.parse_args()
+    return p.parse_args()
+
+
+def build(a, laptop):
+    """Everything the laptop side needs, from the options."""
     ip = a.ip or tailscale_ip() or lan_ip()
     try:
         if ipaddress.ip_address(ip).is_unspecified or ipaddress.ip_address(ip).is_global:
             raise ValueError
     except ValueError:
         raise SystemExit("For safety this only runs on a private address, such as 192.168.1.5.")
-    app = App(Screen(a.screen, a.width, a.quality), f"http://{ip}:{a.port}", max(1, a.fps), is_tailscale(ip))
+    app = App(Screen(a.screen, a.width, a.quality), f"http://{ip}:{a.port}", max(1, a.fps), is_tailscale(ip), laptop)
     server = web.Application()
     server.add_routes([web.get("/", app.page), web.get("/ws", app.socket)])
+    return app, server, ip
+
+
+def main():
+    a = options()
+    app, server, ip = build(a, Terminal())
     app.announce()
     web.run_app(server, host=ip, port=a.port, print=None, access_log=None)
 
