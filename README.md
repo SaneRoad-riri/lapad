@@ -15,6 +15,9 @@ LaPad shows your laptop's screen on your iPad, phone or Android tablet and lets 
 - **Draw** in your laptop's own apps with Apple Pencil or another pen, with pressure on Windows
 - **Type** on the laptop from the iPad's or phone's keyboard
 - **Use your phone** as a board of big buttons, or hold it sideways to play with both thumbs
+- **Hear the laptop** on your device, from Windows
+- **See how well it's connected** on the Activity page, with a live graph, technical details and a history
+- **Go live safely** with a livestream mode that hides the code and what you type
 - **Add a second screen** by using the iPad as an extra monitor on Windows
 - **Connect** by scanning a code, then clicking Allow on the laptop
 - **Make it yours** with eight themes, even one with a cat, for the laptop window and your device
@@ -34,7 +37,9 @@ LaPad shows your laptop's screen on your iPad, phone or Android tablet and lets 
 
 LaPad is now on your desktop and in the Start menu. The files aren't signed, so Windows may show a warning. If the firewall asks, allow **Private networks** only.
 
-LaPad says so on its Dashboard when a new version is out. To update, run `install-windows.bat` from the new version. To remove LaPad, delete its icons and the folders `%LOCALAPPDATA%\LaPad` and `%APPDATA%\LaPad`, which has your settings and remembered devices.
+The first time, a short welcome helps you pick a look and connect. You can see it again under **Help**. LaPad's window needs Microsoft Edge WebView2, which comes with Windows 11 and most Windows 10 laptops. If yours doesn't have it, `LaPad-Setup.exe` gets it from Microsoft, and the zip version tells you where to download it.
+
+LaPad says so on its Dashboard when a new version is out. If you installed it with `LaPad-Setup.exe`, click **Update**, and LaPad closes, updates and opens again. If you used the zip, run `install-windows.bat` from the new version. To remove LaPad, delete its icons and the folders `%LOCALAPPDATA%\LaPad` and `%APPDATA%\LaPad`, which has your settings and remembered devices.
 
 ### Mac (not tested yet)
 
@@ -97,6 +102,34 @@ The drawing buttons use the shortcuts of Paint.NET. Other apps may use different
 Pick a theme under **Appearance**. Your device changes with it, also while it is connected. It stays dark there, so that the picture of your laptop stands out.
 
 Draw with your left hand? Under **Drawing**, set **The hand you draw with** to **Left**. The bar on an iPad or tablet is then mirrored, so your hand doesn't cover the buttons you use most. Phones stay as they are.
+
+### Hear the laptop (Windows)
+
+Tap the speaker button next to **Hide the buttons**, and your device plays what the laptop plays. Tap it again to stop. It's off until you tap it.
+
+- **Hearing it twice?** Turn on **Only on your device** on LaPad's Dashboard. The laptop is then muted while your device plays, and gets its sound back when you stop, disconnect or close LaPad. If your laptop can't do that, LaPad notices and lets both play.
+- **Volume:** use your device's own volume buttons. The laptop's volume doesn't change what your device plays. This needs Windows 10 version 2004 or newer.
+- **Wireless headphones** on the iPad or phone add their own delay. For games, use the speakers or a cable.
+- **Some movie apps** protect their sound, so it can stay silent.
+
+LaPad only sends what the laptop plays. It doesn't use the microphone and doesn't record anything.
+
+### Activity (Windows)
+
+**Activity** tells you if your device keeps up: **Smooth**, **A bit slow** or **Slow**, with a graph of the last minute. Click **Details** for the delay, pictures per second, picture data and more. **Copy a report** copies the numbers as text, which helps when you report a problem.
+
+The history shows when devices were connected and how well it went. It stays on your laptop for 30 days, and you can clear it any time. It never holds what you draw, type or see.
+
+### Livestream mode (Windows)
+
+Turn on **Livestream mode** under **Livestream** before you go live. It hides the LaPad window, the code and what you type on the iPad from your viewers.
+
+- **Streaming with OBS on the laptop?** Click **Copy link**, add a **Browser** source in OBS, paste the link, and set it to 1920 by 1080. Don't use Display Capture, because that shows your typing. The link works only on this laptop. Keep it to yourself.
+- **Streaming the iPad itself?** Choose **The iPad itself**. The picture on the iPad is covered while you type, so look at the laptop.
+- **Cover** on the iPad, or **Cover the stream** on the laptop, hides everything until you show it again.
+- While it's on, the LaPad window is also gone from the picture on your iPad. It's still open on the laptop.
+
+**It can't hide** other apps, messages and notifications, typing on the laptop's own keyboard, or words that are still on the screen after you close the iPad's keyboard. Try it in a recording first.
 
 ### Pencil pressure (Windows)
 
@@ -179,7 +212,8 @@ LaPad uses [Tailscale](https://tailscale.com) by itself if the laptop has it. Ev
 - Only one device can be connected at a time.
 - After 5 wrong codes it makes a new one, and after 15 it stops taking connections.
 - Other websites can't connect to it.
-- To tell you about new versions, it asks GitHub for the list of releases when it opens and twice a day. GitHub sees your internet address, as with any website. LaPad never downloads anything by itself, and you can turn this off under **Appearance**.
+- To tell you about new versions, it asks GitHub for the list of releases when it opens and twice a day. GitHub sees your internet address, as with any website. You can turn this off under **Appearance**.
+- It downloads an update only after you click **Update**, and only from this repository. It installs the file only if its SHA-256 fingerprint is the one GitHub lists for it, so a damaged or swapped download never runs. **It can't protect you if someone gets into the GitHub account that publishes LaPad,** because they could publish a bad version there. The installer isn't signed, so Windows can't check who made it either.
 - It disconnects after 30 minutes without a touch.
 - The iPad can type text and press a short list of keys, but not the Windows key, Alt, or shortcuts other than Undo.
 
@@ -198,8 +232,13 @@ LaPad uses [Tailscale](https://tailscale.com) by itself if the laptop has it. Ev
 | Connecting again by itself, new in 1.8 | Works in Chrome. Not tried on a real iPad yet |
 | Themes, left-handed layout and the update notice, new in 1.8 | Works in Chrome with a simulated laptop. Not tried on a real laptop and iPad yet |
 | Remembering a device, new in 1.9 | Works in Chrome with a simulated laptop. Not tried on a real laptop and iPad yet |
+| Updating from inside LaPad, new in 2.0 | Works with the real installer in a simulated Windows. Not tried on a real laptop yet |
+| The new animated window, new in 2.0 | Opens on a real laptop. How smooth it feels there is still being tested |
+| Livestream mode, new in 2.0 | Works in Chrome with a simulated laptop. Hiding the window, OBS and a real iPad are not tried yet |
+| Activity page, new in 2.0 | Works in Chrome with a simulated laptop. Not tried on a real laptop and iPad yet |
 | Mac | Not tested yet |
-| Sound | Not in this version |
+| Sound, new in 2.0 | Works on a real laptop and device |
+| Sound only on your device, new in 2.0 | Works with simulated speakers. Not tried on a real laptop yet |
 
 Tried it on something else? [Open an issue](https://github.com/SaneRoad-riri/lapad/issues) and say which laptop and iPad you have, and what worked or broke.
 
@@ -209,6 +248,7 @@ The laptop runs a small Python server. It takes pictures of the screen, packs th
 
 - **Pressure:** LaPad makes a synthetic Windows pen, so drawing apps treat the Pencil like a real one.
 - **Smooth lines:** each stroke is filtered and turned into curves, because Safari sends only about 60 points a second here.
+- **Sound:** goes out uncompressed in pieces of 10 ms. With encryption it has its own stream, so it doesn't wait behind a picture.
 - **Low delay:** only a couple of pictures are on the way at once, and a still screen sends nothing.
 
 | File | What it is |
@@ -216,8 +256,13 @@ The laptop runs a small Python server. It takes pictures of the screen, packs th
 | `lapad.py` | The server, screen pictures, and mouse, pen and keyboard input |
 | `secure.py` | The encrypted connection |
 | `memory.py` | The remembered devices |
+| `activity.py` | How well a device keeps up, and the history |
+| `update.py` | Finding, checking and installing updates |
 | `ipad.html` | The page that iPads, phones and tablets open, in plain HTML, CSS and JavaScript |
-| `window.py` | The Windows app, made with CustomTkinter |
+| `sound.py` | Listens to what the laptop plays |
+| `stream.py` | Livestream mode and the picture for OBS |
+| `window.py` | The Windows app: what the window knows and does |
+| `window.html` | How the window looks and moves, shown by Microsoft Edge WebView2 through [pywebview](https://pywebview.flowrl.com) |
 | `tools/` | Builds the Windows installer |
 
 ## License

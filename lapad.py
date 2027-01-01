@@ -20,9 +20,9 @@ from aiohttp import WSMsgType, web
 from PIL import Image
 from pynput import keyboard, mouse
 
-import secure
+import secure, sound
 
-VERSION = "1.9.0"  # tools/lapad.iss has it too
+VERSION = "2.0.0"  # tools/lapad.iss has it too
 PAGE = Path(__file__).with_name("ipad.html")
 ICON = Path(__file__).with_name("art") / "logo.png"
 ASK_SECONDS = 30   # how long the laptop has to answer
@@ -118,6 +118,7 @@ class Screen:
         self.pool, self.packer = ThreadPoolExecutor(1), ThreadPoolExecutor(1)
         self.grabber = None
         self.last = None
+        self.packed = (0, 0, 0)  # width, height and quality of the newest picture
         self.part = self.FULL  # left, top, width and height of what the iPad is zoomed in on
 
     def _open(self):
@@ -164,10 +165,10 @@ class Screen:
             image = image.resize((self.width, round(image.height * self.width / image.width)), Image.BILINEAR)
         out = io.BytesIO()
         out.write(struct.pack(">4H", *(round(n * 65535) for n in part)))  # tells the iPad which part this is
-        if part[2] * part[3] < 0.5:  # few pixels, each shown large, so spend more on them
-            image.save(out, "JPEG", quality=max(self.quality, 85), subsampling=0)
-        else:
-            image.save(out, "JPEG", quality=self.quality)
+        near = part[2] * part[3] < 0.5  # few pixels, each shown large, so spend more on them
+        quality = max(self.quality, 85) if near else self.quality
+        image.save(out, "JPEG", quality=quality, **({"subsampling": 0} if near else {}))
+        self.packed = (*image.size, quality)
         return out.getvalue()
 
     def run(self, fn, *args):
@@ -604,6 +605,10 @@ class Terminal:
     def note(self, text):
         print(f"\n  {text}", flush=True)
 
+    def sound(self, state):
+        print({"on": "Your device plays the laptop's sound.", "off": "The sound is off.",
+               "none": "Your device wants the sound, but this laptop has no speakers or headphones."}[state], flush=True)
+
     def locked(self):
         print("\n  Too many wrong codes. Someone may be guessing, so this program has closed.", flush=True)
         os._exit(1)
@@ -630,8 +635,12 @@ class App:
         self.buttons, self.look = tidy_buttons(), {}  # look: the theme and the hand, as the iPad page wants them
         self.busy, self.waiting, self.rounds, self.locked, self.live = False, 0, 0, False, None
         self.key, self.key_ends = "", 0.0  # lets the iPad that is or was connected come back
+        self.sound, self.ear = True, None  # may the device hear the laptop, and what listens while it does
+        self.alone = False  # is the laptop muted while the device plays its sound
         self.memory, self.device = memory, None  # the devices that may come back any day, and which of them has the key
         self.returning, self.closing = False, set()
+        self.stream = None  # livestream mode, which only the Windows app has
+        self.activity = None  # what the Activity page shows, also only there
         self.new_code()
 
     @property
@@ -731,6 +740,47 @@ class App:
             except ConnectionError:
                 pass  # the iPad left
 
+    @property
+    def audible(self):
+        return self.sound and sound.works
+
+    async def hear(self, allowed):
+        """The person at the laptop decides if the device may play the laptop's sound."""
+        self.sound = allowed
+        if not allowed:
+            self.listen(None, False)
+        if self.live and not self.live.closed:
+            try:
+                await self.live.send_json({"t": "sound", "can": self.audible})
+            except ConnectionError:
+                pass  # the iPad left
+
+    def only(self, on):
+        """Play the sound only on the device, with the laptop muted, or on both."""
+        self.alone = on
+        if self.ear:
+            self.ear.alone = on
+
+    def listen(self, ws, on):
+        """Start or stop sending the sound. The device asks for it, and it is off until then."""
+        if self.ear:
+            self.ear.stop()
+            self.ear = None
+            self.laptop.sound("off")
+        if on and self.audible:
+            async def tell(state):
+                try:
+                    await ws.send_json({"t": "sound", "can": True, "none": state == "none"})
+                except ConnectionError:
+                    pass  # the iPad left
+
+            def heard(state):
+                self.laptop.sound(state)
+                if state in ("on", "none"):
+                    self.telling = asyncio.ensure_future(tell(state))
+
+            self.ear = sound.Ear(getattr(ws, "send_sound", ws.send_bytes), heard, alone=self.alone)
+
     async def ask(self, ws, who, back, may):
         """Wait for an answer on the laptop, or for the iPad to give up and leave."""
         answer = asyncio.ensure_future(self.laptop.allow(who, back, may))
@@ -812,7 +862,8 @@ class App:
             if self.memory and not self.locked and place is not None:
                 device = self.memory.find(mine, place)
             back = not self.locked and self.knows(key)
-            if back or device and device is self.device:
+            same = back or bool(device) and device is self.device
+            if same:
                 await self.make_room()
             if self.busy:
                 return await self.refuse(ws, "The laptop is busy with another connection. Look at the laptop.", keep=back or bool(device))
@@ -856,15 +907,20 @@ class App:
         self.key = self.key or secrets.token_urlsafe(32)
         known = self.remember(may and allowed == "remember", device, kind, place)
         self.laptop.connected(who, silent and bool(easy))
+        if self.activity:
+            self.activity.came(kind, who, self.safe, same)
         hands = sender = keeper = None
         why = "Your device left. It connects again by itself when you go back to it." if self.safe else \
             "Your device left. When you go back to it, just click Allow here."
         try:
             self.screen.part = self.screen.FULL
             hands = Hands(await self.screen.area(), self)
+            if self.stream:
+                self.stream.came()
             room = asyncio.Semaphore(IN_FLIGHT)
             await ws.send_json({"t": "ok", "screens": self.screen.count, "private": bool(self.safe),
-                                "buttons": button_faces(self.buttons), "look": self.look, "key": self.key, "mine": known})
+                                "buttons": button_faces(self.buttons), "look": self.look, "key": self.key, "mine": known,
+                                "sound": self.audible, "stream": self.stream.for_page() if self.stream else None})
             sender = asyncio.create_task(self.send(ws, room))
             keeper = asyncio.create_task(hands.keep())
             touched, jobs = time.monotonic(), deque()
@@ -874,13 +930,21 @@ class App:
                 try:
                     m = json.loads(msg.data)
                     if m.get("t") == "drawn":
+                        if self.activity:
+                            self.activity.shown()
                         if room._value < IN_FLIGHT:
                             room.release()
+                    elif m.get("t") == "sound":
+                        self.listen(ws, m.get("on") is True)
                     elif m.get("t") == "ping":  # the page measures the delay with it
                         await ws.send_json({"t": "pong"})
                     else:
                         touched = time.monotonic()
-                        if m.get("t") == "screen":
+                        if self.stream:
+                            self.stream.heard(m)
+                        if m.get("t") in ("typing", "cover"):
+                            self.screen.last = None  # the page may have skipped pictures, so send it one again
+                        elif m.get("t") == "screen":
                             await hands.do(hands.release)
                             hands.area = await self.screen.next()
                         elif m.get("t") == "zoom":
@@ -896,12 +960,15 @@ class App:
                     await self.refuse(ws, "Disconnected, because nobody touched the screen for a while.", keep=bool(self.device), wait=True)
                     break
         finally:
+            self.listen(None, False)
             for task in (sender, keeper):
                 if task:
                     task.cancel()
             if hands:
                 await hands.do(hands.close)
                 hands.thread.shutdown(wait=False)
+            if self.activity:
+                self.activity.left(bool(self.key))
             self.busy, self.live, self.key_ends = False, None, time.monotonic() + AWAY
             if not self.returning:
                 self.announce()
@@ -930,7 +997,10 @@ class App:
 
         async def ship(raw):
             try:
-                await ws.send_bytes(await self.screen.pack(raw))
+                picture = await self.screen.pack(raw)
+                if self.activity:
+                    self.activity.sent(len(picture))
+                await ws.send_bytes(picture)
             except ConnectionError:
                 pass  # the iPad left
             except Exception as e:

@@ -38,8 +38,8 @@ button:focus-visible{outline:2px solid var(--strong);outline-offset:-2px}
 #mine .hold,#rest .hold{touch-action:none}
 #mine .on{background:var(--here)}
 #gap{flex:1}
-#text{display:none;flex:1;min-width:140px;height:44px;resize:none;padding:10px 14px;font:17px/1.4 -apple-system,system-ui,sans-serif;border:0;border-radius:12px;outline:0;background:var(--field);color:var(--text);-webkit-user-select:text;user-select:text;white-space:nowrap;overflow:hidden}
-#text::placeholder{color:var(--soft);opacity:.85}
+#text,#dots{display:none;flex:1;min-width:140px;height:44px;resize:none;padding:10px 14px;font:17px/1.4 -apple-system,system-ui,sans-serif;border:0;border-radius:12px;outline:0;background:var(--field);color:var(--text);-webkit-user-select:text;user-select:text;white-space:nowrap;overflow:hidden}
+:is(#text,#dots)::placeholder{color:var(--soft);opacity:.85}
 #rate{flex:none;display:flex;align-items:center;gap:7px;font-size:14px;color:var(--soft)}
 #rate:not([class]){visibility:hidden}
 #rate i{width:8px;height:8px;border-radius:50%;background:#7fbf95}
@@ -50,12 +50,27 @@ button:focus-visible{outline:2px solid var(--strong);outline-offset:-2px}
 /* typing: the text box takes the place of what isn't needed for it */
 .typed{display:none}
 .typing .typed{display:flex}
-.typing #text{display:block}
+.typing :is(#text,#dots){display:block}
 .typing #gap,.typing #rate,.typing #hide,.typing .away,.typing #mine{display:none}
 .lifted #bar{height:56px;padding-bottom:0}
 .tucked #bar{display:none}
 .tucked #show{display:grid}
 .tucked #view{bottom:0}
+/* livestream mode: Cover, and what lies over the picture when the iPad itself is streamed */
+#cover{flex:none;display:flex;align-items:center;justify-content:center;gap:8px;height:44px;min-width:44px;padding:0 13px;border-radius:12px;background:var(--card)}
+#cover[aria-pressed=true]{background:var(--main);color:var(--on)}
+#dots{width:auto;text-align:left;text-indent:0;letter-spacing:.1em}
+#bar:has(#cover:not([hidden])) #rate span{display:none}
+#veil{position:fixed;inset:0 0 var(--bar);display:none;place-content:center;justify-items:center;gap:18px;font-size:26px;font-weight:600;pointer-events:none}
+#veil img{width:84px;height:84px;border-radius:20px}
+.v-card #veil{display:grid;background:var(--side)}
+.v-blur #veil{display:grid}.v-blur #veil img{display:none}.v-blur #view canvas{filter:blur(34px) brightness(.7)}
+.v-still #veil{display:grid;place-content:start;padding:calc(14px + env(safe-area-inset-top)) 14px}.v-still #veil img{display:none}
+.v-still #veil b{padding:5px 14px;border-radius:20px;background:var(--side);font-size:15px}
+.lifted #veil{align-content:start;padding-top:9vh}
+.tucked #veil{bottom:0!important}
+.phone #cover{width:40px;height:40px;min-width:0;padding:0}.phone #cover span{display:none}.phone #bar #cover[aria-pressed=true]{background:var(--main)}
+.phone:not(.wide) #veil{inset:0 0 var(--tall,50%)}.phone.wide #veil{inset:0}.phone.wide #rate{padding-left:0}.phone.wide #rate:has(~#cover:not([hidden])) span{display:none!important}
 /* left-handed: the bar is mirrored, so that the drawing hand doesn't cover it. Inside a group the order stays */
 .lefty #bar,.lefty #mine{flex-direction:row-reverse}
 .lefty #full{left:auto;right:12px}
@@ -70,7 +85,7 @@ button:focus-visible{outline:2px solid var(--strong);outline-offset:-2px}
 .cat #paws{display:block;position:absolute;inset:0;width:100%;height:100%;color:var(--main);opacity:.13;pointer-events:none;z-index:-1}
 /* make room for Next screen */
 #bar:has(#screen:not([hidden])) #screen span,#bar:has(#screen:not([hidden])) #sets span,#bar:has(#screen:not([hidden])) #rate span{display:none}
-@media (max-width:1120px){#bar .group span,#rate span{display:none}}
+@media (max-width:1120px){#bar .group span,#rate span,#cover span{display:none}}
 @media (max-width:820px){#bar,#mine{gap:7px}#bar{padding-left:8px;padding-right:8px}.group button{min-width:44px;padding:0 9px}}
 #door{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;text-align:center;padding:24px;background:var(--back);z-index:2}
 #door img{width:84px;height:84px;border-radius:20px}
@@ -162,7 +177,7 @@ em{display:none;font-style:normal}
 .phone .typing #tools{flex:none}
 .phone .typing #tools button{width:48px;height:44px}
 .phone .typing #tools em{display:none}
-.phone .typing #text{min-width:0;order:0}
+.phone .typing :is(#text,#dots){min-width:0;order:0}
 .phone .typing .typed{flex:1 0 100%;order:1}
 .phone .typing .typed button{height:42px}
 .phone.wide .typing .typed{flex:0 1 330px;order:0}
@@ -181,8 +196,22 @@ em{display:none;font-style:normal}
 .phone .typing .only{display:flex!important}
 #big{flex:none;display:grid;place-items:center;width:44px;height:44px;border-radius:12px;color:var(--soft)}
 .typing #big{display:none}
-/* room for the full screen button on a small tablet */
-@media (max-width:820px){.tight:not(.phone) #bar{gap:6px;padding:0 6px env(safe-area-inset-bottom)}.tight:not(.phone) #mine{gap:6px}.tight:not(.phone) .group button{min-width:0;width:38px;padding:0}.tight:not(.phone) #big,.tight:not(.phone) #hide{width:38px}.tight:not(.phone) .group .hold{width:auto;min-width:38px;padding:0 8px}}
+/* the laptop's sound */
+#sound{flex:none;display:grid;place-items:center;width:44px;height:44px;border-radius:12px;color:var(--soft)}
+#bar #sound[aria-pressed=true]{background:var(--main);color:var(--on)}
+#sound .waves,#sound[aria-pressed=true] .off{display:none}
+#sound[aria-pressed=true] .waves{display:block}
+.typing #sound{display:none}
+.phone #bar #end #sound[aria-pressed=true]{background:var(--main)}
+#say{position:fixed;left:50%;top:calc(10px + var(--strip,0px) + env(safe-area-inset-top));transform:translateX(-50%);width:max-content;max-width:calc(100vw - 32px);padding:10px 16px;border-radius:12px;background:var(--side);box-shadow:0 0 0 1px var(--here);font-size:15px;pointer-events:none;z-index:1}
+/* room for the sound and full screen buttons on a small tablet */
+@media (max-width:820px){.tight:not(.phone) #bar{gap:6px;padding:0 6px env(safe-area-inset-bottom)}.tight:not(.phone) #mine{gap:6px}.tight:not(.phone) .group button{min-width:0;width:38px;padding:0}.tight:not(.phone) #sound,.tight:not(.phone) #big,.tight:not(.phone) #hide{width:38px}.tight:not(.phone) .group .hold{width:auto;min-width:38px;padding:0 8px}}
+/* with the speaker and Cover both there, the words go first. If it is still too much, your own buttons scroll */
+.tight:not(.phone) #bar:has(#cover:not([hidden])){gap:8px}
+.tight:not(.phone) #bar:has(#cover:not([hidden])) :is(#cover,#sets) span{display:none}
+.phone.wide #bar:has(#cover:not([hidden])) #rate{display:none!important}
+.phone.wide #bar:has(#cover:not([hidden])):has(#big:not([hidden])) #end button{width:32px}
+.tight:not(.phone) #mine{flex:0 1 auto;min-width:0;overflow-x:auto;scrollbar-width:none;border-radius:12px}
 </style>
 </head>
 <body>
@@ -209,6 +238,7 @@ em{display:none;font-style:normal}
 <symbol id="i-screen" viewBox="0 0 24 24"><rect x="2.5" y="5" width="13" height="10" rx="2"/><path d="M19 9h.5a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-1"/></symbol>
 <symbol id="i-full" viewBox="0 0 24 24"><path d="M9 4H5.5A1.5 1.5 0 0 0 4 5.5V9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15M15 20h3.5a1.5 1.5 0 0 0 1.5-1.5V15"/></symbol>
 <symbol id="i-big2" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-6.500 6.500M10 20H4v-6M4 20l6.500-6.500"/></symbol>
+<symbol id="i-cover" viewBox="0 0 24 24"><path d="M3 3l18 18M10 5.300A9.500 9.500 0 0 1 21.500 12a14 14 0 0 1-2.600 3.600M6.200 6.800A14 14 0 0 0 2.500 12a10 10 0 0 0 14 5.300M9.900 10a3 3 0 0 0 4.200 4.200"/></symbol>
 <symbol id="i-hide" viewBox="0 0 24 24"><path d="M5 9l7 7 7-7"/></symbol>
 <symbol id="i-show" viewBox="0 0 24 24"><path d="M5 15l7-7 7 7"/></symbol>
 <symbol id="i-cat" viewBox="0 0 96 96"><g fill="currentColor" stroke="none"><path d="M66 82c14 2 22-6 20-17-1-6-8-6-8-1 1 6-3 9-10 8z"/><path d="M24 88c-3-22 4-34 24-34s27 12 24 34z"/><path d="M22 36L21 11c0-3 3-4 5-2l11 9a40 40 0 0 1 22 0l11-9c2-2 5-1 5 2l-1 25c0 15-11 24-26 24S22 51 22 36z"/></g><g stroke="var(--back)" stroke-width="3"><path d="M33 37c1.500 3 6.500 3 8 0M55 37c1.500 3 6.500 3 8 0M43.500 47c1 2.500 3.800 2.500 4.500 0 .7 2.500 3.500 2.500 4.500 0M40 88v-9M56 88v-9"/></g><path d="M46 42.500h4l-2 2.500z" fill="var(--back)" stroke="none"/></symbol>
@@ -216,7 +246,8 @@ em{display:none;font-style:normal}
 </defs></svg>
 <div id="view"><canvas id="c" width="1600" height="900" aria-label="Your laptop screen"></canvas><canvas id="near" aria-hidden="true"></canvas></div>
 <button id="full" hidden><svg><use href="#i-full"/></svg>Full picture <b></b></button>
-<div id="ring"></div>
+<div id="ring"></div><div id="say" role="status" hidden></div>
+<div id="veil"><img src="art/logo.png" alt=""><b></b></div>
 <div id="bar">
  <div class="group" id="tools">
   <button id="keys" aria-pressed="false" aria-label="Keyboard"><svg><use href="#i-keys"/></svg><em>Keyboard</em></button>
@@ -224,6 +255,7 @@ em{display:none;font-style:normal}
   <button id="pen" class="away" aria-pressed="false" aria-label="Pencil only"><svg><use href="#i-pen"/></svg><em>Pen only</em></button>
  </div>
  <textarea id="text" rows="1" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Type on the laptop"></textarea>
+ <input id="dots" type="password" hidden autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Type on the laptop, hidden">
  <div class="group away" id="sets"></div>
  <div class="away" id="mine"></div><div class="away" id="rest"></div>
  <div class="group typed">
@@ -231,6 +263,8 @@ em{display:none;font-style:normal}
  </div>
  <div class="group" id="screen" hidden><button aria-label="Next screen"><svg><use href="#i-screen"/></svg><span>Next screen</span><em>Next screen</em></button></div>
  <b id="gap"></b><div id="end"><div id="rate"><i></i><svg><use href="#i-paw"/></svg><span></span></div>
+ <button id="cover" hidden aria-pressed="false"><svg><use href="#i-cover"/></svg><span>Cover</span></button>
+ <button id="sound" hidden aria-pressed="false" aria-label="Sound of the laptop"><svg viewBox="0 0 24 24"><path d="M4 9.500h3.500L12 5.500v13l-4.500-4H4z"/><path class="waves" d="M15.500 9a4.200 4.200 0 0 1 0 6M18.300 6.500a8 8 0 0 1 0 11"/><path class="off" d="M16 9.700l4.600 4.600M20.600 9.700L16 14.300"/></svg></button>
  <button id="big" hidden aria-label="Full screen"><svg><use href="#i-big2"/></svg></button>
  <button id="hide" aria-label="Hide the buttons"><svg><use href="#i-hide"/></svg></button></div>
 </div>
@@ -250,6 +284,7 @@ em{display:none;font-style:normal}
 <div id="lens" hidden><video id="eye" playsinline muted></video><button>Cancel</button></div>
 <script>
 const $=id=>document.getElementById(id),c=$('c'),x=c.getContext('2d',{alpha:false,desynchronized:true}),ring=$('ring');
+const RATE=48000,PIECE=8+480*4; /* the laptop's sound: frames a second, and bytes in a piece */
 let ws=null,ready=false,right=false,penOnly=false,pinged=0;
 const send=m=>{if(ready&&ws.readyState===1)ws.send(JSON.stringify(m))};
 const toggle=(b,on)=>$(b).setAttribute('aria-pressed',on);
@@ -326,6 +361,7 @@ class Tunnel{
   finally{this.answered=this.asks&&may.state==='granted';this.asks=false}
   const both=await this.wt.createBidirectionalStream();
   this.out=both.writable.getWriter();this.out.closed.catch(()=>{});this.readyState=1;this.onopen();
+  this.hear().catch(()=>{});
   const from=both.readable.getReader();let parts=[],have=0;
   /* the next so many bytes, or nothing once the laptop is done */
   const take=async n=>{while(have<n){const{value,done}=await from.read();if(done)return null;parts.push(value);have+=value.length}
@@ -334,8 +370,15 @@ class Tunnel{
    have-=n;return all};
   for(;;){const head=await take(4);if(!head)return;
    const body=await take(new DataView(head.buffer).getUint32(0));if(!body)return;
-   this.onmessage({data:body[0]?new Blob([body.subarray(1)]):new TextDecoder().decode(body.subarray(1))})}
+   this.onmessage({data:body[0]?body.subarray(1):new TextDecoder().decode(body.subarray(1))})}
  }
+ /* the laptop's sound has a stream of its own, with pieces that are all the same size */
+ async hear(){const all=this.wt.incomingUnidirectionalStreams.getReader();
+  for(;;){const{value:one,done}=await all.read();if(done)return;
+   const from=one.getReader();let piece=new Uint8Array(PIECE),have=0;
+   for(;;){const{value,done}=await from.read();if(done)break;
+    for(let used=0;used<value.length;){const n=Math.min(PIECE-have,value.length-used);piece.set(value.subarray(used,used+n),have);have+=n;used+=n;
+     if(have===PIECE){this.onmessage({data:piece});piece=new Uint8Array(PIECE);have=0}}}}}
  close(){this.readyState=3;try{this.wt?.close()}catch{}}
  send(text){const body=new TextEncoder().encode(text),all=new Uint8Array(4+body.length);
   new DataView(all.buffer).setUint32(0,body.length);all.set(body,4);this.out.write(all).catch(()=>{})}
@@ -345,15 +388,17 @@ function join(code,known){
  if(!known)keep(null);
  if(laptop&&!window.WebTransport){$('why').textContent=(apple&&KIND!=='Computer'?`Update this ${KIND} to ${KIND==='iPad'?'iPadOS':'iOS'} 26.4 or newer.`:'Update this browser, or open the page in Chrome.')+' Or turn off Encryption in LaPad on the laptop.';return}
  if(!known){$('why').textContent='Now click Allow on your laptop.';$('door').className='wait'}ready=false;
- const s=ws=laptop?new Tunnel(aim()):new WebSocket('ws://'+location.host+'/ws');s.binaryType='blob';let why='',may=false;
+ const s=ws=laptop?new Tunnel(aim()):new WebSocket('ws://'+location.host+'/ws');s.binaryType='arraybuffer';let why='',may=false;
  const slow=known&&setTimeout(()=>{if(s===ws&&s.readyState===0&&!s.asks)cut()},6000);
  s.onask=()=>{if(s===ws)$('why').textContent='If your browser asks, let it find devices on your network.'};
  s.onopen=()=>{if(!known)$('why').textContent='Now click Allow on your laptop.';s.send(JSON.stringify({...known?known.mine?{}:{key:known.key}:{code},...secret(),kind:KIND}));if(known&&(!known.safe||known.mine&&mine.wait))$('why').textContent='Click Allow on your laptop to carry on.'};
  s.onmessage=async e=>{
   if(s!==ws)return;heard=performance.now();
-  if(typeof e.data==='string'){const m=JSON.parse(e.data);if(m.t==='buttons'){lay(m.buttons);wear(m.look);return}if(m.t==='pong'){lag(performance.now()-pinged);return}if(m.t==='ok'){ready=true;pinged=0;if(m.mine){save({...mine,...m.mine,wait:false});keep(null);key={mine:true,safe:true}}else{if(secret().mine)save(null);keep(m.key?{key:m.key,safe:m.private,from:laptop?.from}:null)}$('screen').hidden=m.screens<2;lay(m.buttons);wear(m.look);$('door').hidden=true;home();$('code').blur();$('text').placeholder=m.private?'Type on the laptop':'Type on the laptop (not encrypted, so no passwords)';stay()}else{why=m.why;may=m.keep;if(m.forget)save(null);else if(m.wait&&secret().mine)save({...mine,wait:true})}return}
-  try{const[head,im]=await Promise.all([e.data.slice(0,8).arrayBuffer(),createImageBitmap(e.data.slice(8,e.data.size,'image/jpeg'))]);if(s===ws)paint(im,head);im.close()}finally{if(s===ws)send({t:'drawn'})}};
- s.onclose=()=>{if(s!==ws)return;clearTimeout(slow);const was=ready;ws=null;ready=false;active=null;drop();fingers.clear();pinch=null;home();pinged=0;held.clear();typing(false);ring.style.display='none';$('door').hidden=false;
+  if(typeof e.data==='string'){const m=JSON.parse(e.data);if(m.t==='buttons'){lay(m.buttons);wear(m.look);return}if(m.t==='sound'){offer(m);return}if(m.t==='stream'){air(m);return}if(m.t==='pong'){lag(performance.now()-pinged);return}if(m.t==='ok'){ready=true;pinged=0;if(m.mine){save({...mine,...m.mine,wait:false});keep(null);key={mine:true,safe:true}}else{if(secret().mine)save(null);keep(m.key?{key:m.key,safe:m.private,from:laptop?.from}:null)}$('screen').hidden=m.screens<2;lay(m.buttons);wear(m.look);$('door').hidden=true;home();offer({can:m.sound});$('code').blur();$('text').placeholder=m.private?'Type on the laptop':'Type on the laptop (not encrypted, so no passwords)';air(m.stream);stay()}else{why=m.why;may=m.keep;if(m.forget)save(null);else if(m.wait&&secret().mine)save({...mine,wait:true})}return}
+  /* the first 8 bytes tell which part of the screen this is, or for sound, which has no size, its place */
+  const data=e.data instanceof ArrayBuffer?new Uint8Array(e.data):e.data;if(!(data[4]|data[5]|data[6]|data[7])){play(data);return}
+  try{const im=await createImageBitmap(new Blob([data.subarray(8)],{type:'image/jpeg'}));if(s===ws&&!veiled)paint(im,data.slice(0,8).buffer);im.close()}finally{if(s===ws)send({t:'drawn'})}};
+ s.onclose=()=>{if(s!==ws)return;next=0;clearTimeout(slow);const was=ready;ws=null;ready=false;active=null;drop();fingers.clear();pinch=null;home();pinged=0;held.clear();typing(false);air(null);ring.style.display='none';$('door').hidden=false;
   if(why&&!may)keep(null);
   if(s.answered)since=performance.now(); /* the 20 seconds start once the browser's question is answered */
   if(s.denied)why='This browser may not reach your laptop. Allow Local network for this page in the browser\u2019s site settings, then try again.';
@@ -391,6 +436,46 @@ $('scan').onclick=async()=>{let film;
  eye.srcObject=null;lens.hidden=true};
 /* keep the iPad awake where the browser allows it */
 const stay=()=>navigator.wakeLock?.request('screen').catch(()=>{});
+/* the laptop's sound: pieces of 10 ms that are planned one right after the other, a little ahead of time. How far ahead
+   follows the Wi-Fi: every piece is made up to 1.5% shorter or longer, which nobody hears, so that the latest one of the
+   last seconds still comes just in time. That also makes up for the laptop's and this device's clocks not being the same */
+let listen=false,ear=null,out=null,next=0,place_=0,edge=[0,0],lows=[],low=1,count=0,spare=0,skip=0,room=.015,cast=null,sayTimer=0;
+const say=text=>{clearTimeout(sayTimer);$('say').textContent=text;$('say').hidden=false;sayTimer=setTimeout(()=>{$('say').hidden=true},6000)};
+/* what the laptop can do right now. LaPad 1.9 and older don't send any sound, and then there is no button */
+const offer=m=>{$('sound').hidden=!m.can;if(m.can)root.classList.add('tight');if(m.can===true&&m.none)say('Your laptop has no speakers or headphones right now, so there is nothing to hear.');
+ next=0;if(m.can&&m.none===undefined&&listen){send({t:'sound',on:true});wake()}};
+/* browsers only make a sound after a tap */
+const wake=()=>{if(!listen||!ready)return;
+ if(!ear){try{navigator.audioSession.type='playback'}catch{} /* or an iPad in silent mode stays silent */
+  ear=new AudioContext({sampleRate:RATE,latencyHint:'interactive'});out=ear.createGain();out.connect(ear.destination)}
+ if(ear.state!=='running')ear.resume().catch(()=>{})};
+const hush=()=>{next=0;if(ear){ear.close().catch(()=>{});ear=null;try{navigator.audioSession.type='auto'}catch{}}};
+const play=data=>{if(!listen||ear?.state!=='running'){next=0;return}
+ const all=new DataView(data.buffer,data.byteOffset),at=all.getUint32(0),n=(data.length-8)/4,now=ear.currentTime;
+ let lead=next/RATE-now,fresh=at!==place_;place_=at+1>>>0;
+ if(!next||lead<.004){ /* the first one, or it came too late: leave more room for the next ones to be late too */
+  if(next&&lead>-.5&&!fresh)room=Math.min(.12,room+.03);
+  lead=.035+room;next=Math.ceil((now+lead)*RATE);fresh=true;lows=[];low=1;count=spare=skip=0;cast=null}
+ else if(lead>.3){place_=0;return} /* far too much is waiting */
+ /* leave some pieces out after a hiccup of the Wi-Fi, or the sound would stay behind the picture for long */
+ if(skip){skip--;cast||=all;return}
+ low=Math.min(low,lead);if(++count===50){room=Math.max(.015,room-.0005);if(low>room+.065){skip=Math.round((low-room)*100-2.5);lows=[]}else{lows.push(low);if(lows.length>4)lows.shift()}low=1;count=0}
+ const extra=Math.min(low,...lows)-room; /* seconds that were never needed lately */
+ spare+=lows.length?n*Math.max(-.015,Math.min(.015,extra*.15)):0;
+ const cut=Math.trunc(spare),m=n-cut;spare-=cut;
+ const b=ear.createBuffer(2,m,RATE);
+ for(let ch=0;ch<2;ch++){const to=b.getChannelData(ch),get=i=>i<0?edge[ch]:all.getInt16(8+i*4+ch*2,true)/32768;
+  if(cut)for(let i=0;i<m;i++){const p=(i+1)*n/m-1,k=Math.floor(p),f=p-k;to[i]=get(k)+(f>1e-6?(get(k+1)-get(k))*f:0)}
+  else for(let i=0;i<n;i++)to[i]=get(i);
+  edge[ch]=get(n-1);
+  if(cast)for(let i=0;i<96;i++)to[i]=to[i]*i/96+cast.getInt16(8+i*4+ch*2,true)/32768*(1-i/96); /* blend over what was left out */
+  if(fresh)for(let i=0;i<96;i++)to[i]*=i/96} /* no click where the sound starts again */
+ cast=null;
+ const s=ear.createBufferSource();s.buffer=b;s.connect(out);s.start(next/RATE);next+=m};
+$('sound').onclick=()=>{listen=!listen;toggle('sound',listen);try{sessionStorage.sound=listen?1:''}catch{}
+ send({t:'sound',on:listen});if(listen)wake();else hush()};
+try{listen=!!sessionStorage.sound;toggle('sound',listen)}catch{}
+for(const n of['pointerup','touchend','click'])addEventListener(n,wake,true);
 /* how long the laptop takes to answer, pictures on the way included */
 const lag=ms=>{pinged=0;const slow=ms>250?2:ms>100?1:0;$('rate').className='s'+slow;$('rate').lastChild.textContent=['Smooth','A bit slow','Slow'][slow]};
 let heard=0,ticked=0;
@@ -462,7 +547,7 @@ const twoFingers=()=>{const p=pair(),f=pinch.from;
  /* the spot between the fingers stays between them */
  const b=base(),z=Math.min(MOST,Math.max(1,pinch.zoom*p.gap/f.gap)),k=z/pinch.zoom;
  place(z,p.x-b.x-(f.x-b.x-pinch.left)*k,p.y-b.y-(f.y-b.y-pinch.top)*k)};
-v.addEventListener('pointerdown',e=>{e.preventDefault();
+v.addEventListener('pointerdown',e=>{e.preventDefault();if(veiled)return;
  if(e.pointerType==='touch'){
   if(penOnly&&active!==null)return; /* your hand, while the Pencil draws */
   if(penOnly&&fingers.size===1&&e.timeStamp-[...fingers.values()][0].time>400)fingers.clear(); /* two fingers land together, a hand doesn't */
@@ -477,7 +562,7 @@ v.addEventListener('pointerdown',e=>{e.preventDefault();
  if(e.pointerType==='touch')waiting.timer=setTimeout(press,60);else press()});
 v.addEventListener('pointermove',e=>{const f=fingers.get(e.pointerId);
  if(f){f.x=e.clientX;f.y=e.clientY;if(fingers.size===2&&pinch){later();return}}
- if(e.pointerId===active||(active===null&&e.pointerType!=='touch')){show(e);move(e);if(waiting&&Math.hypot(e.clientX-waiting.x,e.clientY-waiting.y)>8)press()}});
+ if(e.pointerId===active||(active===null&&!veiled&&e.pointerType!=='touch')){show(e);move(e);if(waiting&&Math.hypot(e.clientX-waiting.x,e.clientY-waiting.y)>8)press()}});
 const end=e=>{if(due&&pinch&&fingers.size===2)twoFingers();
  if(fingers.delete(e.pointerId)&&pinch){pinch=null;if(zoom<1.08)home()}
  if(e.pointerId!==active)return;press();active=null;flush();send({t:e.type==='pointerup'?'up':'cancel',...at(e)})};
@@ -537,7 +622,7 @@ addEventListener('pageshow',e=>{if(e.persisted)seen()});
 addEventListener('online',()=>{if(!ready&&!(key?.mine&&mine?.wait))back()});
 
 /* typing: whatever changes in the text box is repeated on the laptop, so autocorrect, paste, dictation and Scribble work too */
-const box=$('text');let sent=[];
+let box=$('text'),sent=[];
 /* once the laptop's cursor may have moved, what was typed before can no longer be edited from here */
 const fresh=()=>{sync();sent=[];box.value=''};
 /* Windows apps expect the plain quotes a real keyboard types */
@@ -550,19 +635,32 @@ const sync=()=>{const now=Array.from(plain(box.value));let same=0;
  while(add.length)send({t:'text',s:add.splice(0,500).join('')});
  if(now.includes('\n')){sent=[];box.value=''}};
 /* Android keyboards treat every word as unfinished until the space, so there it can't wait for that */
-box.addEventListener('input',e=>{if(!apple||!e.isComposing)sync()});
-box.addEventListener('compositionend',sync);
 const NAMED={Escape:'esc',Tab:'tab',ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right'};
-box.addEventListener('keydown',e=>{if(e.isComposing)return;
- const k=NAMED[e.key]||(e.key==='Backspace'&&!box.value&&'backspace');
- if(k){e.preventDefault();fresh();send({t:'key',k})}});
+for(const b of[$('text'),$('dots')]){
+b.addEventListener('input',e=>{if(!apple||!e.isComposing)sync()});
+b.addEventListener('compositionend',sync);
+b.addEventListener('keydown',e=>{if(e.isComposing)return;
+ const k=NAMED[e.key]||(e.key==='Backspace'&&!box.value&&'backspace')||(e.key==='Enter'&&box===$('dots')&&'enter');
+ if(k){e.preventDefault();fresh();send({t:'key',k})}})}
 /* the iPad keyboard covers the lower half, so lift the bars above it and slide the picture up to the last place touched */
 const vv=window.visualViewport;
 const fit=()=>{const open=document.body.classList.contains('typing'),kb=open?Math.max(0,innerHeight-vv.height-vv.offsetTop):0;
  $('bar').style.bottom=kb+'px';document.body.classList.toggle('lifted',kb>0);
  const full=v.clientHeight,seen=full-kb,b=phone&&kb&&base(),y=b?b.y+top_+spot*b.h*zoom:spot*full,most=b?Math.min(kb,b.y+top_+b.h*zoom-seen):kb; /* no further up than needed */
  v.style.transform=kb?`translateY(${-Math.max(0,Math.min(most,y-seen/2))}px)`:'';ring.style.display='none'};
-const typing=on=>{letAllGo();fresh();document.body.classList.toggle('typing',on);toggle('keys',on);on?box.focus():box.blur();fit()};
+const typing=on=>{letAllGo();fresh();document.body.classList.toggle('typing',on);if(live){veil();send({t:'typing',on})}toggle('keys',on);on?box.focus():box.blur();fit()};
+/* livestream mode, as chosen on the laptop: dots in place of letters in a box that iPads keep out of recordings, and Cover.
+   When this screen itself is streamed, the picture of the laptop is covered here too. LaPad 1.9 and older don't have it */
+let live=null,veiled=false;
+const veil=()=>{const open=document.body.classList.contains('typing'),how=live?.on&&live.self?live.covered?'card':open?live.cover:'':'';veiled=!!how;
+ for(const n of['still','blur','card'])document.body.classList.toggle('v-'+n,n===how);
+ if(veiled){if(active!==null){active=null;drop();send({t:'cancel'})}ring.style.display='none'}
+ $('veil').lastChild.textContent=how==='still'?'Typing':'Back in a moment'};
+const air=m=>{const was=!!live?.on,open=document.body.classList.contains('typing');live=m||null;const on=!!live?.on;
+ if(on!==was){fresh();box=$(on?'dots':'text');$('text').hidden=on;$('dots').hidden=!on;$('dots').placeholder=$('text').placeholder;if(open)box.focus()}
+ $('cover').hidden=!on;toggle('cover',!!live?.covered);$('cover').lastChild.textContent=live?.covered?'Show again':'Cover';$('cover').setAttribute('aria-label',live?.covered?'Show the stream again':'Cover the stream');
+ veil();if(on&&!was&&open)send({t:'typing',on:true})};
+$('cover').onclick=()=>{live.covered=!live.covered;send({t:'cover',on:live.covered});air(live)};
 /* put the bar away, so the laptop picture gets all the room */
 const tuck=on=>{if(on)typing(false);document.body.classList.toggle('tucked',on)};
 $('hide').onclick=()=>tuck(true);$('show').onclick=()=>tuck(false);

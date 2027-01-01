@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data:">
+<title>LaPad</title>
+<style>
+:root{--t:340ms;--ease:cubic-bezier(.22,.8,.24,1);--fade:cubic-bezier(.3,.1,.3,1);--press:.98}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;overflow:hidden;background:var(--back);color:var(--text);cursor:default;user-select:none;-webkit-user-select:none;font:15px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button:focus-visible{outline:2px solid var(--strong,#fff);outline-offset:2px}
+h1,h2,h3,p{margin:0}
+
+/* the window */
+.win{contain:layout;position:relative;height:100%;overflow:hidden;background:var(--back);color:var(--text);display:flex;flex-direction:column;container-type:inline-size}
+.top{flex:none;height:54px;background:var(--side);display:flex;align-items:center;gap:12px;padding:0 18px;position:relative;z-index:2}
+.top .logo{width:32px;height:32px}
+.top strong{font-size:19px}
+.off .dot{background:var(--soft)}
+.stat{display:flex;align-items:center;gap:8px;height:30px;padding:0 14px 0 12px;border-radius:16px;background:var(--quiet);box-shadow:inset 0 0 0 1px var(--line);font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--strong);flex:none}
+.cat .dot{width:16px;height:16px;border-radius:0;-webkit-mask:var(--i-paw) center/contain no-repeat;mask:var(--i-paw) center/contain no-repeat}
+.top .btn{margin-left:auto;min-height:34px}
+.body{flex:1;display:flex;min-height:0}
+.side{flex:none;width:210px;background:var(--side);display:flex;flex-direction:column;position:relative;padding:0 12px 18px 15px}
+.side h3{font-size:13px;font-weight:600;color:var(--soft);padding:14px 12px 4px}
+.item{display:flex;align-items:center;gap:15px;width:100%;height:44px;padding:0 12px;border-radius:10px;font-weight:600;color:var(--soft);position:relative;z-index:1;transition:color var(--t) var(--fade)}
+.item:hover{color:var(--text)}
+.item[aria-current=page]{color:var(--text)}
+.item[aria-current=page] .ic{color:var(--strong)}
+.glide{position:absolute;left:15px;right:12px;top:0;height:42px;border-radius:10px;background:var(--here);will-change:transform}
+.glide:before{content:"";position:absolute;left:-7px;top:10px;width:3px;height:22px;border-radius:2px;background:var(--strong)}
+.safe{margin-top:auto;padding:0 12px;font-size:13px;color:var(--soft);white-space:pre-line}
+.kitty{display:none;width:92px;height:92px;margin:auto 9px 10px;background:#d08a4e;-webkit-mask:var(--i-cat) center/contain no-repeat;mask:var(--i-cat) center/contain no-repeat;transform-origin:50% 100%}
+.cat .kitty{display:block}.cat .safe{margin-top:0}
+.ic{display:inline-block;width:20px;height:20px;flex:none;background:currentColor;-webkit-mask:var(--i) center/contain no-repeat;mask:var(--i) center/contain no-repeat;transition:color var(--t) var(--fade)}
+.room{flex:1;position:relative;overflow:hidden}
+.page{position:absolute;inset:0;overflow:hidden auto;padding:18px 18px 8px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.page>*{margin-bottom:12px}
+.page h2{font-size:24px;line-height:1.25}
+.lead{color:var(--soft);margin:-8px 0 16px}
+.card{display:flow-root;background:var(--card);border-radius:14px;box-shadow:inset 0 0 0 1px var(--line)}
+.card h3{font-size:15px;padding:14px 18px 8px}
+.card h3+p{color:var(--soft);font-size:13px;padding:0 18px 10px}
+.btn{min-height:42px;padding:0 20px;border-radius:10px;background:var(--quiet);font-weight:600;white-space:nowrap;transition:transform calc(var(--t)*.6) var(--ease),background-color calc(var(--t)*.6) var(--fade),opacity var(--t) var(--fade)}
+.btn:hover{background:var(--quiet_hover)}
+.btn.main{background:var(--main);color:var(--on_main)}
+.btn.main:hover{background:var(--main_hover)}
+.btn:active,.tile:active,.chip:active,.theme:active{transform:scale(var(--press))}
+.btn:disabled{opacity:.4;cursor:default}
+
+.hero{overflow:hidden;position:relative}
+.in{display:flex;gap:24px;align-items:center;padding:18px}
+.in>div:not(.paper){flex:1}
+.paper{flex:none;width:200px;height:200px;border-radius:14px;padding:16px;background:var(--paper);color:var(--ink)}
+.paper svg{display:block;width:100%;height:100%}
+.in p{color:var(--soft)}
+.in .tag{font-size:13px;margin-top:12px}
+.code{font-size:34px;font-weight:700;line-height:1.25;color:var(--strong);font-variant-numeric:tabular-nums;letter-spacing:.02em}
+.code span{display:inline-block}
+.pair{display:flex;gap:4px 30px;flex-wrap:wrap}
+.pair b{display:block;font-size:19px;line-height:42px}
+.big{width:112px;height:112px;flex:none}
+.ask{padding:20px 22px;display:block}
+.ask p{margin:4px 0 14px}.ask p.must{color:var(--text);font-weight:600}
+.ask .btn{width:100%;min-height:50px;margin-bottom:8px;display:block}
+.ask p.tiny{font-size:13px;margin:-2px 0 10px}
+.left{height:4px;border-radius:2px;background:var(--line);overflow:hidden;margin:6px 0 8px}
+.left i{display:block;height:100%;background:var(--strong);transform-origin:0 0}
+.four{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.four .card{padding:12px 14px}
+.four small{display:flex;gap:8px;align-items:center;font-size:13px;font-weight:600;color:var(--soft);margin-bottom:5px}
+.four small .ic{width:16px;height:16px}
+.four b,.four span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.four b{font-size:17px}
+.four span{font-size:13px;color:var(--soft)}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:2px 18px 18px}
+.tile{display:flex;align-items:center;gap:11px;text-align:left;padding:10px 12px;border-radius:12px;position:relative;background:var(--quiet);box-shadow:inset 0 0 0 1px var(--line);transition:transform calc(var(--t)*.6) var(--ease)}
+.tile:before{content:"";position:absolute;inset:0;border-radius:12px;background:var(--picked);box-shadow:inset 0 0 0 1px var(--main);opacity:0;transition:opacity var(--t) var(--fade)}
+.tile[aria-checked=true]:before{opacity:1}
+.tile>*{position:relative}
+.tile>span:nth-child(2){flex:1}
+.tile b{display:block}
+.tile span span{font-size:13px;color:var(--soft);display:block;line-height:1.35}
+.badge{width:40px;height:40px;border-radius:10px;flex:none;display:grid;place-items:center;background:var(--line);color:var(--soft);transition:background-color var(--t) var(--fade),color var(--t) var(--fade)}
+.badge.on,[aria-checked=true] .badge{background:var(--lit);color:var(--strong)}
+.sw{width:44px;height:24px;border-radius:12px;flex:none;background:var(--track);position:relative;overflow:hidden}
+.sw:before{content:"";position:absolute;inset:0;background:var(--main);opacity:0;transition:opacity var(--t) var(--fade)}
+.sw:after{content:"";position:absolute;left:2px;top:2px;width:20px;height:20px;border-radius:10px;background:var(--soft);transition:transform var(--t) var(--ease),background-color var(--t) var(--fade)}
+[aria-checked=true] .sw:before{opacity:1}
+[aria-checked=true] .sw:after{transform:translateX(20px);background:var(--on_main)}
+.tile:active .sw:after{transform:scaleX(1.18) translateX(1px)}
+.tile[aria-checked=true]:active .sw:after{transform:translateX(18px) scaleX(1.18)}
+
+.seg{position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;margin:0 18px 16px;padding:4px;border-radius:12px;background:var(--quiet)}
+.seg i{position:absolute;top:4px;bottom:4px;left:4px;width:calc((100% - 8px)/var(--n));border-radius:9px;background:var(--main);transform:translateX(calc(100%*var(--at)));transition:transform var(--t) var(--ease)}
+.seg button{position:relative;min-height:40px;padding:0 6px;font-weight:600;border-radius:9px;line-height:1.2;transition:color var(--t) var(--fade)}
+.seg button[aria-pressed=true]{color:var(--on_main)}
+.seg.lone{margin:0 0 12px}
+.themes{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;padding:2px 18px 18px}
+.theme{height:76px;border-radius:12px;background:var(--a);color:var(--b);font-weight:600;display:grid;place-content:center;gap:7px;justify-items:center;box-shadow:inset 0 0 0 2px var(--line);position:relative;transition:transform calc(var(--t)*.6) var(--ease)}
+.theme:before{content:"";position:absolute;inset:0;border-radius:12px;box-shadow:inset 0 0 0 2px var(--strong);opacity:0;transform:scale(1.06);transition:opacity var(--t) var(--fade),transform var(--t) var(--ease)}
+.theme[aria-pressed=true]:before{opacity:1;transform:none}
+.theme span{display:flex;gap:5px}
+.theme i{width:21px;height:21px;border-radius:50%;transition:transform var(--t) var(--ease)}
+.theme:hover i:nth-child(1){transform:translateY(-3px)}.theme:hover i:nth-child(2){transform:translateY(-3px);transition-delay:calc(var(--t)*.1)}.theme:hover i:nth-child(3){transform:translateY(-3px);transition-delay:calc(var(--t)*.2)}
+.chips{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;padding:2px 15px 15px;min-height:52px}
+.chip{min-height:38px;border-radius:10px;background:var(--quiet);font-size:13px;font-weight:600;white-space:nowrap;position:relative;transition:transform calc(var(--t)*.6) var(--ease),background-color calc(var(--t)*.6) var(--fade),color var(--t) var(--fade)}
+.chip:hover{background:var(--quiet_hover)}
+.chip[aria-pressed=true]{background:var(--main);color:var(--on_main)}
+.wide{grid-column:span 2}
+.tools{display:flex;gap:8px;align-items:center;min-height:38px;flex-wrap:wrap}
+.tools p{flex:1 1 180px;color:var(--soft)}
+.tools .btn{min-height:38px;padding:0 16px}
+.card.row{display:flex;gap:14px;align-items:center;padding:12px 16px}
+.row>div{flex:1}
+.row p{font-size:14px;color:var(--soft);margin-top:2px}
+.note{font-size:13px;color:var(--soft)}
+.splash{position:absolute;inset:0;z-index:5;display:grid;place-items:center;background:var(--back)}
+.splash svg{width:112px;height:112px}
+.logo path.ink,.big path.ink,.splash path.ink{stroke-dasharray:1;stroke-dashoffset:0}
+::view-transition{pointer-events:none}
+::view-transition-group(root){animation:none}
+::view-transition-old(root){animation:none;mix-blend-mode:normal}
+::view-transition-new(root){animation:none;mix-blend-mode:normal}
+
+@container (max-width:760px){
+ .side{width:66px;padding:0 11px 14px}.side h3,.item span:last-child,.safe,.cat .kitty{display:none}
+ .side h3+.item{margin-top:14px}.glide{left:11px;right:11px}.glide:before{left:-8px}
+ .four{grid-template-columns:1fr 1fr}
+}
+
+.say .btn{width:auto;min-width:200px;display:inline-block;margin-right:10px}
+.news{background:var(--picked);box-shadow:inset 0 0 0 1px var(--main)}
+.news .btn{min-height:38px}
+.lone{padding:0}.lone .tile{width:100%}
+#air{color:var(--strong);cursor:pointer}#air .ic{width:16px;height:16px}#air[hidden],[data-live][hidden]{display:none}.paper:has(.btn){display:grid;place-items:center}
+.bar{height:6px;border-radius:3px;background:var(--track);overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;border-radius:3px;background:var(--strong);transform-origin:0 50%;transition:transform .25s linear}
+.own ol{margin:0;padding:0 18px 4px 38px}
+.own li{margin-bottom:8px}
+.own li p{color:var(--soft);font-size:13px}
+.own input{display:block;width:100%;height:42px;margin:6px 0 4px;padding:0 14px;border:0;border-radius:10px;background:var(--quiet);color:var(--text);font:inherit;font-size:16px;user-select:text;-webkit-user-select:text}
+.own input:focus{outline:2px solid var(--strong)}
+.own .told{color:var(--strong);font-weight:600}
+.acts{display:flex;gap:10px;padding:0 18px 16px}
+.acts .btn{min-width:120px}
+
+/* the welcome, the first time LaPad opens */
+.guide{position:absolute;inset:0;z-index:4;background:var(--back);display:flex;flex-direction:column}
+.step{flex:1;min-height:0;overflow:hidden auto;display:grid;grid-template-columns:5fr 6fr;gap:44px;align-items:center;padding:28px 52px 0}
+.step.one{grid-template-columns:minmax(0,620px);justify-content:center}
+.step h2{font-size:32px;line-height:1.15;margin-bottom:8px}
+.step>div>p{color:var(--soft);font-size:16px}
+.step .paper{width:min(100%,300px);height:auto;aspect-ratio:1;padding:24px;border-radius:20px;justify-self:center}
+.step>svg{width:100%;max-height:100%}
+.step ol{margin:16px 0 0;padding:0;list-style:none;display:grid;gap:12px;counter-reset:n}
+.step li{counter-increment:n;display:flex;gap:12px;font-size:16px}
+.step li:before{content:counter(n);flex:none;width:26px;height:26px;border-radius:13px;background:var(--lit);color:var(--strong);display:grid;place-items:center;font-size:14px;font-weight:700}
+.step .seg,.step .themes,.step .tiles{margin:16px 0 0;padding-left:0;padding-right:0}.step .seg{padding:4px}
+.tile:last-child:nth-child(odd){grid-column:1/-1}
+.step .tiles{grid-template-columns:1fr;padding-bottom:0}
+.step .code{font-size:26px}
+.foot{flex:none;display:flex;align-items:center;gap:10px;padding:18px 52px 24px}
+.foot .dots{display:flex;gap:8px;margin-right:auto}
+.dots i{width:8px;height:8px;border-radius:4px;background:var(--strong);opacity:.3;transition:opacity var(--t) var(--fade),transform var(--t) var(--ease)}
+.dots i.now{opacity:1;transform:scale(1.35)}
+.foot .btn{min-width:110px}
+.line{fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:1;stroke-dashoffset:0}
+
+/* Activity */
+.win{--good:#8fbf97;--mild:#dcae6a;--bad:#e58a80}.win.day{--good:#3d7a4a;--mild:#8f5f12;--bad:#b23c33}
+.page>[data-act]:empty{margin:0}
+.split{display:flex;gap:20px;align-items:center}.split>div:first-child{flex:1}.split .lead{margin:0}.split .seg{margin:0;width:220px;flex:none}
+.mark{width:34px;height:34px;border-radius:17px;flex:none;display:grid;place-items:center;background:var(--quiet);color:var(--good)}
+.mark svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.mark.bit{color:var(--mild)}.mark.slow{color:var(--bad)}.mark.away{color:var(--soft)}
+.live{display:grid;grid-template-columns:5fr 8fr;gap:26px;padding:18px;align-items:center}
+.verdict{display:flex;gap:12px;align-items:center}.verdict b{font-size:30px;line-height:1.15}.verdict .mark{width:44px;height:44px;border-radius:22px}.verdict .mark svg{width:26px;height:26px}
+.says{min-height:132px;display:flex;flex-direction:column;justify-content:center;align-items:flex-start}.says p{color:var(--soft);margin:8px 0 0}.says .btn{min-height:36px;padding:0 14px;margin-top:10px}
+.cap2{font-size:13px;color:var(--soft);margin-bottom:6px}
+.plot{position:relative}.plot svg{display:block;width:100%;height:120px;overflow:visible;touch-action:pan-y}.plot.tiny svg{height:34px}.plot.mid svg{height:90px}
+.plot .run{fill:none;stroke:var(--strong);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}.plot .end{fill:var(--strong);stroke:var(--card);stroke-width:2}
+.plot .base{stroke:var(--track);stroke-width:1}.plot .limit{stroke:var(--track);stroke-width:1}.plot text{font-size:12px;fill:var(--soft);paint-order:stroke;stroke:var(--card);stroke-width:4px}
+.plot .gap{fill:var(--quiet)}.aim path{stroke:var(--soft);stroke-width:1}.aim circle{fill:var(--strong);stroke:var(--card);stroke-width:2}
+.tip{position:absolute;bottom:calc(100% + 4px);left:0;padding:4px 10px;border-radius:8px;background:var(--text);color:var(--back);font-size:13px;white-space:nowrap;pointer-events:none;z-index:3}
+.three{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px}
+.num{padding:12px 14px}.num small{font-size:13px;font-weight:600;color:var(--soft)}.num b{display:block;font-size:20px;white-space:nowrap}.num>span{font-size:13px;color:var(--soft);display:block;margin-bottom:10px}
+.page dl{margin:0;display:grid;grid-template-columns:repeat(4,1fr);gap:12px 18px}.facts{padding:14px 18px}dt{font-size:13px;color:var(--soft)}dd{margin:0;font-weight:600;font-size:14px}
+.week{display:grid;grid-template-columns:repeat(7,1fr);gap:10px;padding:4px 18px 14px;text-align:center}.week>div{display:flex;flex-direction:column;justify-content:flex-end;align-items:center;min-height:118px}
+.week i{width:min(100%,30px);border-radius:4px 4px 0 0;background:var(--strong);margin:4px 0 6px}.week i.none{background:var(--track);border-radius:0}.week b{font-size:13px}.week span{font-size:13px;color:var(--soft)}
+.past{padding-bottom:10px}.past h4{margin:0;padding:10px 18px 2px;font-size:13px;color:var(--soft)}.past>p{padding:0 18px 8px;color:var(--soft)}
+.con{display:flex;width:100%;gap:12px;align-items:center;text-align:left;padding:8px 18px}.con:hover{background:var(--quiet)}.con:hover .mark{background:var(--card)}.con:focus-visible{outline-offset:-2px}
+.con>span:nth-child(2){flex:1}.con b,.con span span{display:block}.con span span{font-size:13px;color:var(--soft)}.con .end{text-align:right}
+.con[aria-expanded=true]{background:var(--quiet)}.con[aria-expanded=true] .mark{background:var(--card)}
+.more{padding:34px 18px 14px}.more dl{margin-top:12px}
+</style>
+</head>
+<body>
+<div class="win" id="win">
+ <div class="top"><svg class="logo" viewBox="0 0 100 100" aria-hidden="true"></svg><strong>LaPad</strong>
+  <div class="stat" role="status"><span class="dot"></span><span id="stat">Starting</span></div>
+  <button class="stat" id="air" data-do="air" hidden><span class="ic" style="--i:var(--i-live)" aria-hidden="true"></span><span id="airSays">Livestream mode is on</span></button>
+  <button class="btn main" id="leave" data-do="disconnect" hidden>Disconnect</button></div>
+ <div class="body"><nav class="side" id="side"></nav><div class="room" id="room"></div></div>
+</div>
+<script>
+/* The LaPad window. window.py puts everything it needs in BOOT, calls show() when something changed, and hears say(). */
+const BOOT=/*BOOT*/null;
+const $=(q,e=document)=>e.querySelector(q),$$=(q,e=document)=>[...e.querySelectorAll(q)];
+const win=$('#win'),room=$('#room'),side=$('#side'),root=document.documentElement;
+const safe=t=>String(t).replace(/[&<>"']/g,c=>`&#${c.charCodeAt()};`);  // words from outside are never markup
+for(const[k,v]of Object.entries(BOOT.art))root.style.setProperty('--i-'+k,`url(${v})`);
+const ic=n=>`<span class="ic" aria-hidden="true" style="--i:var(--i-${n})"></span>`;
+const LOGO='<rect width="100" height="100" rx="23" fill="#8f1f3b"/><g transform="translate(6 2) scale(.9)"><rect x="14" y="22" width="60" height="42" rx="7" fill="#ff9db2"/><path d="M8 70H60" stroke="#ff9db2" stroke-width="7" stroke-linecap="round"/><rect x="47" y="35" width="43" height="50" rx="9" fill="#fff1ea" stroke="#8f1f3b" stroke-width="5"/><path class="ink" pathLength="1" d="M25 47C33 32 39 56 48 47S62 54 78 60" fill="none" stroke="#4d0d1f" stroke-width="6" stroke-linecap="round"/></g>';
+$('.logo').innerHTML=LOGO;
+
+/* What the window knows. S comes from window.py, and the rest is only about what is on screen here. */
+let S=BOOT.state;
+const C=()=>S.settings;
+const U={page:'Dashboard',set:'Drawing',picked:null,own:null,step:null,peek:false,deep:false,open:null,wipe:false};  // own: the keys of a button being made, step: in the welcome
+
+/* Telling window.py, one thing at a time and in order */
+let sent=0,line=new Promise(go=>window.pywebview?.api?.say?go():addEventListener('pywebviewready',go,{once:true}));
+function say(name,...args){const n=++sent;line=line.then(()=>window.pywebview.api.say(n,name,args)).catch(e=>console.error(e))}
+
+/* Motion. Only place, size on screen and see-through change, because the graphics chip does those by itself. Nothing
+   moves for ever: the iPad gets a picture of this screen, and everything that moves here would slow that down.
+   When animations are off in Windows, nothing moves at all. */
+const EASE='cubic-bezier(.22,.8,.24,1)',CALM='cubic-bezier(.3,.1,.3,1)',RISE=14,STEP=30,still=matchMedia('(prefers-reduced-motion:reduce)');
+let T=340;
+const rest=()=>{T=still.matches?0:340;root.style.setProperty('--t',T+'ms');root.style.setProperty('--press',T?.98:1)};
+still.addEventListener('change',rest);rest();
+function move(el,frames,{x=1,ease=EASE,delay=0,fill='backwards',pseudo}={}){
+ if(!T||!el||document.hidden)return null;
+ return el.animate(frames,{duration:T*x,easing:ease,delay,fill,pseudoElement:pseudo})}
+const after=(a,f)=>a?a.finished.then(f,f):f();
+const enter=(els,dir=1)=>els.slice(0,14).forEach((e,i)=>move(e,[{opacity:0,transform:`translateY(${dir*RISE}px)`},{opacity:1,transform:'none'}],{delay:i*STEP}));
+const draw=(e,x=2.2,delay=T*.25)=>move(e,[{strokeDashoffset:1,opacity:0},{strokeDashoffset:.97,opacity:1,offset:.03},{strokeDashoffset:0,opacity:1}],{x,ease:'cubic-bezier(.5,.1,.3,1)',delay});
+function swap(el,words){if(!el||(el.next??el.textContent)===words)return;el.next=words;
+ const put=()=>{if(el.next!==words)return;el.textContent=words;move(el,[{opacity:0,transform:'translateY(45%)'},{opacity:1,transform:'none'}],{x:.7})};
+ after(move(el,[{opacity:1,transform:'none'},{opacity:0,transform:'translateY(-45%)'}],{x:.35,ease:'ease-in'}),put)}
+/* What is in this list glides from where it was before change() to where it is after it */
+function glides(list,key,change,come=[{opacity:0,transform:'scale(.7)'},{opacity:1,transform:'none'}]){const was=new Map(list().map(e=>[e.dataset[key],e.getBoundingClientRect()]));change();
+ list().forEach(e=>{const a=was.get(e.dataset[key]),b=e.getBoundingClientRect();
+  if(!a)move(e,come);
+  else if(Math.abs(a.x-b.x)+Math.abs(a.y-b.y)>1){e.style.zIndex=Math.abs(a.y-b.y)>60?2:1;move(e,[{transform:`translate(${a.x-b.x}px,${a.y-b.y}px)`},{transform:'none'}])}})}
+/* A card that comes or goes makes room, or gives it back */
+function fold(el,out){const h=el.offsetHeight,shut={height:0,marginBottom:0,opacity:0},open={height:h+'px',marginBottom:'12px',opacity:1};el.style.overflow='hidden';
+ return move(el,out?[open,shut]:[shut,open],{fill:out?'forwards':'backwards'})}
+
+/* The menu and the pages */
+const MENU=[['',['Dashboard','Devices','Activity']],['Customize',['Buttons','Drawing','Appearance','Livestream']],['Support',['Help']]],PAGES=MENU.flatMap(g=>g[1]);
+const SWITCHES={
+ pressure:['drawing','Pen pressure','Press harder for thicker lines',()=>C().pencil!=='Mouse',on=>choose('pencil',on?'Pen with pressure':'Mouse')],
+ steady:['steady','Extra steady','Smooths shaky lines',()=>C().pencil==='Extra steady pen',on=>choose('pencil',on?'Extra steady pen':'Pen with pressure')],
+ sound:['sound','Sound',()=>C().sound==='Off'?'Tap the speaker on your device':S.sound==='none'?'No speakers or headphones right now':S.sound==='off'?'Tap the speaker on your device':'Your device is playing it now',()=>C().sound==='On',on=>choose('sound',on?'On':'Off')],
+ alone:['ipad','Only on your device',()=>C().sound==='Off'?'Turn on Sound for this':C().alone==='On'&&{alone:'This laptop is muted right now',both:`This laptop can't do that, so both play (${S.sound.split(' ')[1]})`}[S.sound.split(' ')[0]]||'Mutes this laptop meanwhile',()=>C().alone==='On',on=>choose('alone',on?'On':'Off')],
+ faster:['faster','Faster picture','Less sharp, less lag',()=>C().picture==='Faster',on=>choose('picture',on?'Faster':'Sharp')],
+ stream:['live','Livestream mode',()=>C().stream==='On'&&S.stream.on?{hidden:'This window is hidden from streams and recordings, and from your iPad.',black:'This window is a black box in streams, because this Windows is older.',seen:"Windows couldn't hide this window, so the code is covered here."}[S.stream.window]:'Hides this window, the code and your typing on the iPad. Turn it on before you go live.',()=>C().stream==='On',on=>choose('stream',on?'On':'Off')],
+ dark:['moon','Dark window','Easier on your eyes',()=>C().look==='Dark',(on,e)=>choose('look',on?'Dark':'Light',e)],
+ lock:['lock','Encryption','Turn off only for older iPads and iPhones, or without internet',()=>C().connection==='Encrypted',on=>choose('connection',on?'Encrypted':'Not encrypted')]};
+const CARDS=[['ipad','Device',()=>S.now.kind==='connected'?['Connected',hid()?'Address hidden':S.now.who]:['Not connected','Waiting for a scan']],['lock','Connection',()=>S.safety],
+ ['picture','Picture',()=>[C().picture,`Up to ${S.wide} wide`]],
+ ['drawing','Pen',()=>({Mouse:['Mouse','Best for games'],'Pen with pressure':['Pen','With pressure'],'Extra steady pen':['Steady pen','With pressure']})[C().pencil]]];
+const seg=(key,names,cls='')=>`<div class="seg ${cls}" data-seg="${key}" style="--n:${names.length}"><i></i>${names.map(n=>`<button data-v="${n}">${n}</button>`).join('')}</div>`;
+const choice=(title,key,words)=>`<section class="card"><h3>${title}</h3>${words?`<p>${words}</p>`:''}${seg(key,BOOT.choices[key])}</section>`;
+const head=(t,w)=>`<h2>${t}</h2><p class="lead">${w}</p>`;
+const tile=k=>{const[i,t,w]=SWITCHES[k];return`<button class="tile" role="switch" data-sw="${k}"><span class="badge">${ic(i)}</span><span><b>${t}</b><span ${w.call?'data-says':''}>${w.call?w():w}</span></span><span class="sw"></span></button>`};
+const themes=()=>`<div class="themes">${BOOT.choices.color.map(n=>`<button class="theme" data-color="${n}"></button>`).join('')}</div>`;
+/* When Windows can't hide this window from a stream, it hides the code itself, until you click Show */
+const hid=()=>S.stream.on&&S.stream.window==='seen'&&!U.peek;
+const digits=()=>hid()?`<div class="code">•••&nbsp;•••</div>`:`<div class="code" aria-label="${safe(S.now.code)}">${[...S.now.code].map((d,i)=>`${i===3?'&nbsp;':''}<span>${safe(d)}</span>`).join('')}</div>`;
+const paper=()=>hid()?`<div class="paper"><button class="btn main" data-do="peek">Show the code</button></div>`:`<div class="paper"><svg viewBox="0 0 ${S.now.scan[0]} ${S.now.scan[0]}" role="img" aria-label="Code to scan"><path d="${S.now.scan[1]}" fill="currentColor" shape-rendering="crispEdges"/></svg></div>`;
+const typed=()=>S.now.safe==='LaPad'?`<p class="tag">If LaPad is still open there, type</p>${digits()}`:
+ `<div class="pair"><div><p class="tag">Address</p><b>${hid()?'Hidden':safe(S.now.address)}</b></div><div><p class="tag">Code</p>${digits()}</div></div>`;
+const told=()=>S.note?`<p style="color:var(--strong);font-weight:600;margin-top:8px">${safe(S.note)}</p>`:'';
+const note=(title,words,buttons)=>`<div class="in ask say"><h2>${title}</h2><p>${words}</p>${buttons}</div>`;
+const HERO={
+ starting:()=>note('Starting LaPad','One moment.',''),
+ problem:()=>note(safe(S.now.title),safe(S.now.words),'<button class="btn main" data-do="again">Try again</button>'),
+ locked:()=>note('Too many wrong codes','Someone may be guessing, so LaPad stopped taking connections.','<button class="btn main" data-do="unlock">Start again</button><button class="btn" data-do="close">Close LaPad</button>'),
+ waiting:()=>`<div class="in">${paper()}<div><h2>Connect your iPad or phone</h2><p>Point its camera at the code${S.now.safe==='LaPad'?'':', or type this in its browser'}.</p>${typed()}${S.easy?`<p style="margin-top:8px">A remembered device doesn't need the code. Just open LaPad on it.</p>`:''}${told()}</div></div>`,
+ ask:()=>`<div class="in ask"><h2>Let this device ${S.now.back?'back in':'in'}?</h2><p>A device${hid()?'':' at '+safe(S.now.who)} ${S.now.back?'was connected before':'has the right code'}. It will see and control this laptop.</p><p class="must">Only allow it if you are connecting right now.</p>
+  <button class="btn main" data-answer="yes" disabled>Allow</button>${S.now.may?`<button class="btn" data-answer="remember" disabled>Allow and remember this device</button><p class="tiny">It then connects without a code, also on other days. Only for a device of your own.</p>`:''}<button class="btn" data-answer="no">Don't allow</button>
+  <div class="left"><i></i></div><p class="tiny" id="secs"></p></div>`,
+ connected:()=>`<div class="in"><svg class="big" viewBox="0 0 100 100" aria-hidden="true">${LOGO}</svg><div><h2>You're connected</h2><p>Your device can see and control this laptop. You can minimize this window, but closing it disconnects you.</p><button class="btn main" data-do="disconnect" style="margin-top:12px">Disconnect</button></div></div>`};
+const calm=()=>S.now.kind==='waiting'||S.now.kind==='connected';
+const canLock=()=>S.now.kind==='waiting'&&S.now.safe!=='Tailscale';
+const below=()=>calm()?`<div class="four">${CARDS.map(([i,t],n)=>`<div class="card"><small>${ic(i)}${t}</small><b data-card="${n}"></b><span data-card="${n}"></span></div>`).join('')}</div>
+ <section class="card"><h3>Quick switches</h3><div class="tiles">${Object.keys(SWITCHES).filter(k=>k!=='stream'&&(k!=='lock'||canLock())).map(tile).join('')}</div></section>`:'';
+/* A newer LaPad: every step of updating as its title, its words and its buttons. The last button is the main one. */
+const NEWS={
+ offer:n=>['is out',`You have ${n.now}. LaPad downloads it (${n.size} MB), closes, and opens again by itself.`,['skip','Skip'],['update','Update']],
+ page:n=>['is out',`You have ${n.now}. `+(n.why==='python'?'This LaPad runs from the zip, so get the new version from GitHub.':"It can't be installed from here, but you can get it on GitHub."),['skip','Skip'],['get','Get it']],
+ loading:n=>['Downloading',`${n.part}%`,['cancel','Cancel']],
+ checking:()=>['Checking',"Making sure it's the same file as on GitHub.",['cancel','Cancel']],
+ ready:()=>['is ready','Restarting disconnects your device for a moment.',['cancel','Later'],['install','Restart now']],
+ closing:()=>['Installing','LaPad closes and opens again by itself.'],
+ failed:n=>["wasn't installed",n.why,['skip','Skip'],['get','Download page'],['update','Try again']],
+ done:n=>['updated',`You now have ${n.version}.`,['seen','OK']]};
+const newsOf=s=>s.news&&(calm()||!['offer','page'].includes(s.news.step))?s.news.step+s.news.version:'';
+function news(){const n=S.news;if(!newsOf(S))return'';const[t,w,...b]=NEWS[n.step](n),v='LaPad '+safe(n.version);
+ return`<div class="card row news" data-news="${safe(newsOf(S))}"><span class="badge on">${ic('new')}</span><div><b>${t==='updated'?'LaPad is updated':/^[A-Z]/.test(t)?t+' '+v:v+' '+t}</b><p>${safe(w)}</p>${n.step==='loading'?`<div class="bar"><i style="transform:scaleX(${n.part/100})"></i></div>`:''}</div>${b.map(([d,x],i)=>`<button class="btn ${i===b.length-1&&d!=='cancel'?'main':''}" data-do="${d}">${x}</button>`).join('')}</div>`}
+/* The card comes, goes, or turns into its next step */
+function tell(el){const card=$('.news:not([inert])',el),want=newsOf(S);
+ if(!want){if(card){card.inert=true;after(fold(card,true),()=>card.remove())}return}
+ if(!card){el.insertAdjacentHTML('afterbegin',news());fold(el.firstElementChild);return}
+ if(card.dataset.news!==want){const tall=card.offsetHeight;card.insertAdjacentHTML('afterend',news());const next=card.nextElementSibling;card.remove();
+  const now=next.offsetHeight;if(tall!==now)move(next,[{height:tall+'px'},{height:now+'px'}]);enter([...next.children].slice(1))}
+ else if(S.news.step==='loading'){$('p',card).textContent=S.news.part+'%';$('.bar i',card).style.transform=`scaleX(${S.news.part/100})`}}
+const live=(key,card)=>card.replace('<section',`<section data-live="${key}"`);
+/* The Activity page: how the connection is now, and the history. S.activity comes from activity.py, where now is the
+   connection that is there, with the last 60 seconds of ms, fps and mbps (null while it was away) */
+const A=()=>S.activity,MARK={smooth:['Smooth','M5 12.5l4.500 4.500L19 7.500'],bit:['A bit slow','M4 14c2.500-5 5.500-5 8-2s5.500 3 8-2'],slow:['Slow','M12 5v8.500M12 18.300v.2'],away:['Away','M6 12h12']};
+const how=ms=>ms==null?'away':ms>250?'slow':ms>100?'bit':'smooth';  // the same limits as the word on the iPad page
+const mid=l=>{l=l.filter(x=>x!=null).sort((a,b)=>a-b);return l.length?l[l.length>>1]:null};
+const mark=k=>`<span class="mark ${k}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${MARK[k][1]}"/></svg></span>`;
+const span=m=>m<1?'Under a minute':m<60?`${Math.round(m)} min`:`${Math.floor(m/60)} h${Math.round(m%60)?` ${Math.round(m%60)} min`:''}`;
+const size=mb=>mb<1000?`${Math.round(mb)} MB`:`${(mb/1000).toFixed(1)} GB`;
+const clockOf=t=>new Date(t).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+const dayOf=t=>{const d=new Date(t),n=new Date();d.setHours(12,0,0,0);n.setHours(12,0,0,0);const ago=Math.round((n-d)/864e5);return ago===0?'Today':ago===1?'Yesterday':d.toLocaleDateString([],ago<7?{weekday:'long'}:{day:'numeric',month:'long'})};
+/* One line over time. The scale always shows 0 and never zooms in on tiny changes. */
+function chart(svg,{data,low=0,limits=[],unit,ago}){
+ const w=svg.clientWidth,h=svg.clientHeight;if(!w)return;
+ const all=data.filter(x=>x!=null),top=Math.max(low,1,...all)*1.12,x=i=>1+i*(w-10)/(data.length-1),y=v=>h-3-v/top*(h-8);
+ let d='',pen=false;data.forEach((v,i)=>{if(v==null){pen=false;return}d+=`${pen?'L':'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`;pen=true});
+ const gaps=[],begin=data.findIndex(v=>v!=null);data.forEach((v,i)=>{if(v==null&&i>begin&&begin>=0){  // before that it wasn't connected yet
+  const g=gaps.at(-1);g&&g[1]===i-1?g[1]=i:gaps.push([i,i])}});
+ const last=data.at(-1);
+ svg.innerHTML=gaps.map(([a,b])=>`<rect class="gap" x="${x(Math.max(0,a-1))}" y="0" width="${Math.max(3,x(Math.min(data.length-1,b+1))-x(Math.max(0,a-1)))}" height="${h}"/>`).join('')+
+  `<path class="base" d="M0 ${h-2.5}H${w}"/>`+limits.filter(l=>l[0]<top*.95).map(([v,t])=>`<path class="limit" d="M0 ${y(v)}H${w}"/><text x="2" y="${y(v)-5}">${t}</text>`).join('')+
+  `<path class="run" d="${d}"/>`+(last==null?'':`<circle class="end" cx="${x(data.length-1)}" cy="${y(last)}" r="4"/>`)+'<g class="aim" visibility="hidden"><path/><circle r="4"/></g>';
+ const tip=svg.nextElementSibling,aim=$('.aim',svg);
+ const point=()=>{if(svg.at==null){aim.setAttribute('visibility','hidden');tip.hidden=true;return}
+  const i=Math.max(0,Math.min(data.length-1,Math.round((svg.at-1)/(w-10)*(data.length-1)))),v=data[i];
+  aim.setAttribute('visibility','visible');aim.firstChild.setAttribute('d',`M${x(i)} 0V${h}`);const c=aim.lastChild;c.setAttribute('cx',x(i));c.setAttribute('cy',v==null?-20:y(v));
+  tip.hidden=false;tip.innerHTML=`<b>${v!=null?unit(v):i<begin||begin<0?'Nothing yet':'Away'}</b> ${ago(i,data.length)}`;tip.style.left=Math.max(0,Math.min(w-tip.offsetWidth,x(i)-tip.offsetWidth/2))+'px'};
+ svg.onpointermove=svg.onpointerdown=e=>{svg.at=e.clientX-svg.getBoundingClientRect().left;point()};svg.onpointerleave=()=>{svg.at=null;point()};point()}
+const plot=(cls,label)=>`<div class="plot ${cls}"><svg role="img" aria-label="${label}"></svg><span class="tip" hidden></span></div>`;
+const seconds=(i,n)=>i===n-1?'now':`${n-1-i} s ago`;
+const ms=v=>v==null?'Unknown':`${Math.round(v)} ms`;
+const call=k=>/^(iP|And)/.test(k)?k:k.toLowerCase(),guard=s=>s==='Tailscale'?'Tailscale':s?'Encrypted':'Not encrypted';
+const DEEP=[['ms','Delay',ms,'From laptop to screen and back',60],['fps','Pictures',v=>`${Math.round(v)} a second`,'Fewer when nothing moves',30],['mbps','Picture data',v=>`${v.toFixed(1)} Mbps`,()=>`${size(A().now.mb)} so far`,10]];
+const words={smooth:k=>`Your ${k} keeps up with your laptop.`,bit:k=>`Your ${k} is a little behind. Try staying closer to your Wi-Fi router.`,slow:k=>`Your ${k} is clearly behind your laptop.`,away:k=>`Your ${k} went away. It can come back by itself.`};
+const ACT={
+ now:()=>A().now?`<section class="card live"><div class="says"><div class="verdict">${mark('smooth')}<b></b></div><p></p><button class="btn" data-do="lighter" hidden>Use Faster picture</button></div>
+   <div><p class="cap2">Delay in the last minute</p>${plot('tall','Delay in the last minute')}</div></section>`:
+  `<section class="card">${note('Nothing is connected','Connect your iPad or phone on the Dashboard, and you can watch the connection here.','<button class="btn main" data-page="Dashboard">Open the Dashboard</button>')}</section>`,
+ deep:()=>A().now&&U.deep?`<div class="three">${DEEP.map(([k,t,,w])=>`<section class="card num"><small>${t}</small><b data-num="${k}"></b><span data-sub="${k}">${w.call?'':w}</span>${plot('tiny',t+' in the last minute')}</section>`).join('')}</div>
+  <section class="card facts"><dl>${[['Device','kind'],['Address','who'],['Protection','safe'],['Picture','size'],['Connected for','for'],['Typical delay','mid'],['Slowest','worst'],['Interrupted','drops']].map(([t,k])=>`<div><dt>${t}</dt><dd data-fact="${k}"></dd></div>`).join('')}</dl></section>`:'',
+ week:()=>{const d=A().days,all=d.reduce((a,b)=>a+b,0),most=Math.max(...d,1);return all?`<section class="card"><h3>${span(all)} in the last 7 days</h3><div class="week">${d.map((m,i)=>{const t=new Date();t.setDate(t.getDate()-6+i);
+   return`<div><b>${m?m<60?Math.round(m)+' m':(m/60).toFixed(1)+' h':''}</b><i style="height:${m?Math.max(4,m/most*72):2}px" class="${m?'':'none'}"></i><span>${i===6?'Today':t.toLocaleDateString([],{weekday:'short'})}</span></div>`}).join('')}</div></section>`:''},
+ past:()=>{let day='';const p=A().past;return`<section class="card past"><h3>History</h3>${p.length?p.map((c,i)=>{const d=dayOf(c.at),open=U.open===c.at;
+   const row=`${d===day?'':`<h4>${d}</h4>`}<button class="con" data-con="${c.at}" aria-expanded="${open}">${mark(how(c.mid))}<span><b>${safe(c.kind)}</b><span>${clockOf(c.at)} to ${clockOf(c.at+c.min*6e4)}</span></span><span class="end"><b>${span(c.min)}</b><span>${MARK[how(c.mid)][0]}${U.deep?`, ${ms(c.mid)}`:''}${c.drops?`, interrupted ${c.drops===1?'once':c.drops+' times'}`:''}</span></span></button>`;
+   day=d;return row+(open?`<div class="more">${c.line.filter(x=>x!=null).length>1?plot('mid','Delay during this connection'):''}<dl>${[['Typical delay',ms(c.mid)],['Slowest',c.mid==null?'Unknown':ms(c.worst)],['Picture data',size(c.mb)],['Protection',guard(c.safe)]].map(([t,v])=>`<div><dt>${t}</dt><dd>${v}</dd></div>`).join('')}</dl></div>`:'')}).join(''):'<p>When a device disconnects, it shows up here.</p>'}</section>`},
+ keep:()=>`<section class="card"><h3>Your history stays on this laptop</h3><p>LaPad keeps it for 30 days. It never saves what you draw, type or see, and it sends none of this anywhere.${A().trouble?` <b>${safe(A().trouble)}</b>`:''}</p><div class="acts">${U.wipe?'<button class="btn main" data-do="wipe">Yes, clear it all</button><button class="btn" data-do="wipeNo">Keep it</button>':`<button class="btn" data-do="report">Copy a report</button>${A().past.length?'<button class="btn" data-do="wipeAsk">Clear history</button>':''}`}</div></section>`};
+const activity=()=>`<div class="split"><div>${head('Activity','How well your device keeps up, and when you used it.')}</div>${seg('deep',['Simple','Details'])}</div>`+Object.entries(ACT).map(([k,f])=>`<div data-act="${k}">${f()}</div>`).join('');
+/* One part of the page again, after something else than a number changed in it */
+function redo(...keys){for(const k of keys){const e=$(`.page:not([inert]) [data-act=${k}]`);if(e)e.innerHTML=ACT[k]()}pulse()}
+/* The numbers, once a second and only while this page is open. They don't glide, because the iPad gets a picture of this screen too. */
+function pulse(){
+ const el=page();if(!el||U.page!=='Activity')return;const n=A().now;
+ if(n&&$('.live',el)){const k=how(n.ms.at(-1)==null?null:mid(n.ms.slice(-5))),v=$('.verdict',el),set=(q,w)=>{const e=$(q,el);if(e&&e.textContent!==w)e.textContent=w};
+  if(v.dataset.k!==k){v.dataset.k=k;v.innerHTML=mark(k)+`<b>${MARK[k][0]}</b>`;move(v,[{opacity:0,transform:'translateY(6px)'},{opacity:1,transform:'none'}]);set('.says p',words[k](call(n.kind)));$('[data-do=lighter]',el).hidden=!(k==='slow'||k==='bit')||C().picture==='Faster'}
+  chart($('.tall svg',el),{data:n.ms,low:130,limits:[[100,'A bit slow'+(U.deep?' above 100 ms':'')],[250,'Slow'+(U.deep?' above 250 ms':'')]],unit:x=>U.deep?ms(x):MARK[how(x)][0],ago:seconds});
+  if(U.deep){DEEP.forEach(([key,,f,w,low],i)=>{const l=n[key].at(-1);set(`[data-num=${key}]`,l==null?'Away':f(l));if(w.call)set(`[data-sub=${key}]`,w());chart($$('.tiny svg',el)[i],{data:n[key],low,unit:f,ago:seconds})});
+   const f={kind:n.kind,who:hid()||S.stream.on?'Hidden':n.who,safe:guard(n.safe),size:n.width?`${n.width} × ${n.height}, quality ${n.quality}`:'None yet',for:span((Date.now()-n.since)/6e4),mid:ms(n.mid),worst:n.mid==null?'Unknown':ms(n.slowest),drops:n.drops?n.drops===1?'Once':n.drops+' times':'Never'};
+   for(const[key,x]of Object.entries(f))set(`[data-fact=${key}]`,x)}}
+ const c=A().past.find(c=>c.at===U.open),s=$('.mid svg',el);if(c&&s)chart(s,{data:c.line,low:130,limits:[[100,'A bit slow'],[250,'Slow']],unit:ms,ago:(i,n)=>'at '+clockOf(c.at+c.min*6e4*i/(n-1))})}
+function report(){const a=A(),n=a.now,row=(...x)=>x.join('\t');
+ return[`LaPad ${BOOT.version} activity report`,...(n?[`Now: ${n.kind}, ${guard(n.safe)}, ${n.width} x ${n.height} at quality ${n.quality}, ${span((Date.now()-n.since)/6e4)}`,`Delay: typical ${ms(n.mid)}, slowest ${ms(n.slowest)}. Interrupted: ${n.drops}`,`Data: ${size(n.mb)}`]:['Nothing is connected']),'',row('Started','Minutes','Device','Typical ms','Slowest ms','Interrupted','MB','Protection'),
+  ...a.past.map(c=>row(new Date(c.at).toLocaleString(),c.min.toFixed(1),c.kind,c.mid??'',c.mid==null?'':c.worst,c.drops,Math.round(c.mb),guard(c.safe)))].join('\n')}
+const SHOW={
+ Activity:activity,
+ Dashboard:()=>`${news()}<div class="card hero">${HERO[S.now.kind]()}</div>${below()}`,
+ Devices:()=>head('Devices','These connect without a code, whenever LaPad is open on this laptop.')+(S.trouble?`<p style="color:var(--strong);font-weight:600">${safe(S.trouble)}</p>`:'')+
+  (S.open?`<div class="card">${note("Not while it isn't encrypted",'Someone on the Wi-Fi could copy what a remembered device uses to get in. Turn on Encryption on the Dashboard, or use Tailscale.','')}</div>`:
+   S.devices.length?'':`<div class="card">${note('No remembered devices','Scan the code with your device, then click Allow and remember this device.','')}</div>`)+
+  S.devices.map(d=>`<div class="card row" data-dev="${safe(d.id)}"><span class="badge ${d.here?'on':''}">${ic('ipad')}</span><div><b>${safe(d.kind)}</b><p>${safe(d.words)}</p></div><button class="btn" data-forget="${safe(d.id)}">Forget</button></div>`).join('')+
+  (S.devices.length>1?'<button class="btn" data-do="forgetAll">Forget all</button>':'')+
+  (S.devices.length?`<p class="note">Lost a device, or gave it away? Forget it here. LaPad also forgets a device that wasn't here for ${BOOT.days} days. Clicking Disconnect makes LaPad ask you before that device can come back.</p>`:''),
+ Buttons:()=>head('Buttons','What your iPad or phone shows. Each set has its own buttons.')+seg('set',Object.keys(BOOT.sets),'lone')+'<section class="card"><h3 id="mine"></h3><div class="chips" id="have"></div></section><div id="rest"></div>',
+ Drawing:()=>head('Drawing','How your Pencil or pen and the picture work.')+choice('Your Pencil or pen works as a','pencil')+choice('Picture on your device','picture')+choice('The hand you draw with','hand',"Left moves the buttons on an iPad or tablet to the other side, so your hand doesn't cover them."),
+ Appearance:()=>head('Appearance','The theme is for this window and your device.')+`<section class="card"><h3>Theme</h3>${themes()}</section>`+choice('Brightness of this window','look')+choice('Tell me when a new LaPad is out','news','LaPad asks GitHub when it opens and twice a day. It never downloads anything by itself.'),
+ Livestream:()=>head('Livestream','Show your drawing to viewers, without the code and without what you type.')+`<section class="card lone">${tile('stream')}</section>
+  <div class="card row" data-live="now"><span class="badge on">${ic('live')}</span><div><b id="airs"></b><p id="airsWhy"></p></div><button class="btn main" data-do="cover"></button></div>`+
+  live('from',choice('You stream','stream_from',' '))+
+  `<div class="card row" data-live="obs"><div><b>Clean picture for OBS</b><p id="obs"></p></div><button class="btn main" data-do="copy">Copy link</button></div>`+
+  live('while',choice('While you type, viewers see','stream_cover'))+
+  live('not',`<section class="card"><h3>What it can't hide</h3><p>Other apps, messages and notifications, typing on the laptop's own keyboard, and words that are still on the screen after you close the iPad's keyboard.</p></section>`),
+ Help:()=>head('Help',`You have LaPad ${BOOT.version}.`)+[['wifi',"It can't connect",'Put both on the same Wi-Fi, and check that your device has internet. An iPad or iPhone needs version 26.4 or newer. On Android, tap Allow if the browser asks to reach devices on your network. If not, turn off Encryption on the Dashboard. If Windows asks about the firewall, allow Private networks.'],['drawing',"Lines don't get thicker when I press",'Turn on Pen pressure, and use a brush that supports it. For games, turn it off.'],['faster','It feels slow','Turn on Faster picture, and stay close to your Wi-Fi router.'],['hand','My hand clicks things',"Turn on the button with the pencil in the bar. It's called Pen only on phones."],['lock','Stay safe',"Use home Wi-Fi only, and don't type passwords unless LaPad says it's encrypted."]].map(([i,t,w])=>`<div class="card row"><span class="badge on">${ic(i)}</span><div><b>${t}</b><p>${w}</p></div></div>`).join('')+'<button class="btn" data-do="guide">Show the welcome again</button>'};
+
+side.innerHTML='<div class="glide"></div>'+MENU.map(([g,ps])=>(g?`<h3>${g}</h3>`:'')+ps.map(p=>`<button class="item" data-page="${p}" aria-label="${p}">${ic({Devices:'ipad',Livestream:'live'}[p]||p.toLowerCase())}<span>${p}</span></button>`).join('')).join('')+'<div class="kitty"></div><p class="safe"></p>';
+const glide=$('.glide'),page=()=>$('.page:not([inert])'),here=()=>$('.guide')||page();
+let at=null;
+function glideTo(){const y=$(`[data-page=${U.page}]`).offsetTop+1;if(y===at)return;
+ const now=new DOMMatrix(getComputedStyle(glide).transform).m42;glide.getAnimations().forEach(a=>a.cancel());glide.style.transform=`translateY(${y}px)`;
+ if(at!==null)move(glide,[{transform:`translateY(${now}px)`},{transform:`translateY(${y}px)`}]);at=y}
+
+function go(p){if(p===U.page&&page())return;
+ const old=page(),dir=PAGES.indexOf(p)>=PAGES.indexOf(U.page)?1:-1;U.page=p;U.picked=U.own=U.open=null;U.wipe=false;
+ if(old)say('page',p);
+ $$('.page[inert]').forEach(e=>e.remove());
+ const el=document.createElement('div');el.className='page';el.innerHTML=SHOW[p]();if(old)old.inert=true;room.append(el);sync(true);
+ if(p==='Dashboard')wake($('.hero',el).firstElementChild);
+ if(old)after(move(old,[{opacity:1,transform:'none'},{opacity:0,transform:`translateY(${-dir*RISE*.6}px)`}],{x:.3,ease:'ease-in',fill:'forwards'}),()=>old.remove());
+ enter([...el.children],dir)}
+
+/* Everything that depends on a choice. Nothing is built again here, so it can move. */
+function sync(first){
+ glideTo();
+ $$('.item').forEach(b=>b.dataset.page===U.page?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current'));
+ const k=S.now.kind;
+ swap($('#stat'),{starting:'Starting',waiting:'Ready',ask:'Waiting for you',connected:'Connected',locked:'Stopped'}[k]||'Not running');
+ win.classList.toggle('off',!['waiting','ask','connected'].includes(k));
+ $('#leave').hidden=!(k==='connected'&&(U.page!=='Dashboard'));
+ $('.safe').textContent=S.safety.join('.\n')+'.';
+ const put=first?(e,w)=>{e.textContent=e.next=w}:swap,now={...C(),set:U.set,deep:U.deep?'Details':'Simple'};
+ $$('[data-card]').forEach((e,i)=>e.closest('[inert]')||put(e,CARDS[e.dataset.card][2]()[i%2]));
+ $$('[data-says]').forEach(e=>e.closest('[inert]')||put(e,SWITCHES[e.closest('[data-sw]').dataset.sw][2]()));
+ $$('[data-sw]').forEach(b=>b.setAttribute('aria-checked',SWITCHES[b.dataset.sw][3]()));
+ $$('[data-seg]').forEach(s=>$$('button',s).forEach((b,i)=>{const on=b.dataset.v===now[s.dataset.seg];b.setAttribute('aria-pressed',on);if(on)s.style.setProperty('--at',i)}));
+ $$('.theme').forEach(b=>{const n=b.dataset.color,c=BOOT.looks[C().look][n];b.setAttribute('aria-pressed',n===C().color);if(b.wears===C().look)return;
+  b.wears=C().look;b.style.cssText=`--a:${c.side};--b:${c.text}`;
+  b.innerHTML=`<span>${[c.main,c.strong,c.quiet].map(x=>`<i style="background:${x}"></i>`).join('')}${n==='Cat'?`<i style="border-radius:0;background:${c.strong};-webkit-mask:var(--i-paw) center/contain no-repeat;mask:var(--i-paw) center/contain no-repeat"></i>`:''}</span>${n}`});
+ onAir(put,first);pulse();
+ if($('#have'))first?chips():glides(()=>$$('.chip'),'k',chips)}
+
+/* The words on top in livestream mode, and what the Livestream page shows of it */
+function onAir(put,first){
+ const on=S.stream.on&&C().stream==='On',now=S.stream.picture,plain=now==='live',covered=now==='covered',air=$('#air');
+ if(air.hidden===on){air.hidden=!on;if(on)move(air,[{opacity:0,transform:'scale(.9)'},{opacity:1,transform:'none'}])}
+ swap($('#airSays'),covered?'The stream is covered':'Livestream mode is on');
+ if(!$('[data-live]'))return;
+ const cards=()=>$$('[data-live]').filter(e=>!e.hidden&&!e.closest('[inert]')),say=(q,w)=>$$(q).forEach(e=>e.closest('[inert]')||put(e,w));
+ const turn=()=>{const obs=C().stream_from===BOOT.choices.stream_from[0];
+  $$('[data-live=now]').forEach(e=>e.hidden=!on);$$('[data-live=obs]').forEach(e=>e.hidden=!on||!obs);
+  say('#airs',plain?'Viewers see your screen':covered?'The stream is covered':'Your typing is hidden');
+  say('#airsWhy',plain?'Cover it any time, here or with Cover on the iPad.':covered?'Viewers see a card until you show it again.':'It shows again when you close the keyboard on the iPad.');
+  say('[data-do=cover]',plain?'Cover the stream':'Show again');
+  say('[data-live=from] p',obs?'OBS shows a clean picture of your laptop.':'While you type, the picture on the iPad is covered too, so look at the laptop.');
+  say('#obs',S.stream.trouble||(S.stream.viewers?'OBS is showing it now.':"In OBS, add a Browser source, paste this link, and set it to 1920 by 1080. Don't use Display Capture, because that shows your typing. Open LaPad before OBS, or press Refresh on the source."));
+  $$('[data-do=copy]').forEach(e=>e.disabled=!S.stream.link)};
+ first?turn():glides(cards,'live',turn,[{opacity:0,transform:`translateY(${RISE}px)`},{opacity:1,transform:'none'}])}
+
+/* A new theme spreads from where you clicked */
+function wear(){const c=BOOT.looks[C().look][C().color];for(const[k,v]of Object.entries(c))root.style.setProperty('--'+k,v);win.classList.toggle('day',C().look==='Light');win.classList.toggle('cat',C().color==='Cat');root.style.colorScheme=C().look.toLowerCase()}
+function repaint(e){const all=()=>{wear();sync()};
+ if(!T||!document.startViewTransition||document.hidden)return all();
+ const b=e.target.closest('button').getBoundingClientRect(),x=e.clientX||b.x+b.width/2,y=e.clientY||b.y+b.height/2;
+ const far=Math.hypot(Math.max(x,innerWidth-x),Math.max(y,innerHeight-y)),v=document.startViewTransition(all);
+ let ring;v.ready.then(()=>{ring=move(root,[{clipPath:`circle(0px at ${x}px ${y}px)`},{clipPath:`circle(${far}px at ${x}px ${y}px)`}],{x:1.6,ease:'cubic-bezier(.4,.1,.3,1)',pseudo:'::view-transition-new(root)',fill:'both'})}).catch(()=>{});
+ const done=()=>ring?.cancel();v.finished.then(done,done)}
+
+/* It changes here at once, and window.py hears about it. Until it has, its answers don't touch the choices. */
+function choose(key,v,e){
+ if(key==='deep'){U.deep=v==='Details';redo('deep','past');sync();enter([$('.page:not([inert]) [data-act=deep]')]);return}
+ if(key==='set'){if(v===U.set)return;U.set=v;U.picked=U.own=null;return sync()}
+ if(C()[key]===v)return;C()[key]=v;if(key==='picture')S.wide=v==='Sharp'?1600:1280;
+ say('choose',key,v);key==='look'||key==='color'?repaint(e):sync()}
+
+/* The big card changes what it says and how tall it is */
+function hero(){
+ const el=page(),box=el&&$('.hero',el);if(!box)return;
+ const tall=box.offsetHeight,old=$(':scope>:not(.gone)',box);$$(':scope>.gone',box).forEach(e=>e.remove());
+ old.style.cssText='position:absolute;inset:0 0 auto;pointer-events:none';old.inert=true;old.classList.add('gone');box.insertAdjacentHTML('afterbegin',HERO[S.now.kind]());
+ const now=box.offsetHeight;if(tall!==now)move(box,[{height:tall+'px'},{height:now+'px'}]);
+ after(move(old,[{opacity:1},{opacity:0}],{x:.4,ease:CALM,fill:'forwards'}),()=>old.remove());
+ play(box.firstElementChild);
+ const four=$('.four',el);
+ if(!four||!calm()||!!$('[data-sw=lock]',el)!==canLock()){if(four)[four.nextElementSibling,four].forEach(e=>e.remove());
+  box.insertAdjacentHTML('afterend',below());sync(true);if(!four&&calm())enter([...$$('.four .card',el),$('.tiles',el).parentNode])}}
+function wake(f){if(S.now.kind==='ask')countdown(f)}
+/* what it does when it arrives */
+function play(f){wake(f);
+ enter(f.matches('.ask')?[...f.children]:[...($(':scope>div:last-child',f)?.children||[])]);
+ move($('.paper',f),[{opacity:0,transform:'scale(.9)'},{opacity:1,transform:'none'}]);
+ $$('.code span',f).forEach((d,i)=>move(d,[{opacity:0,transform:'translateY(60%)'},{opacity:1,transform:'none'}],{delay:80+i*STEP}));
+ const big=$('.big',f);if(big){move(big,[{opacity:0,transform:'scale(.6)'},{opacity:1,transform:'none'}]);draw($('.ink',big))}}
+let clock=0;
+function countdown(f){
+ setTimeout(()=>$$('[disabled]',f).forEach(b=>b.disabled=false),700);  // a click that was meant for something else must not count as a yes
+ clearInterval(clock);const end=performance.now()+S.now.left*1000,bar=$('.left i',f);
+ const tick=()=>{const s=Math.max(0,Math.round((end-performance.now())/1000));$('#secs',f).textContent=`Refuses by itself in ${s} second${s===1?'':'s'}`;if(!f.isConnected||!s)clearInterval(clock);
+  if(!T)bar.style.transform=`scaleX(${s/30})`};
+ if(T)bar.animate([{transform:`scaleX(${S.now.left/30})`},{transform:'scaleX(0)'}],{duration:S.now.left*1000,fill:'forwards'});
+ tick();clock=setInterval(tick,500)}
+
+/* The Buttons page */
+const mine=()=>C().buttons[U.set],spell=k=>k.split('+').map(p=>({plus:'+',minus:'-',esc:'Esc'})[p]||p[0].toUpperCase()+p.slice(1)).join(' + ');
+const chip=(name,keys,more,on)=>`<button class="chip ${name.length>BOOT.name?'wide':''}" data-k="${safe(keys)}" ${more} aria-pressed="${!!on}">${safe(name)}</button>`;
+function chips(){
+ const b=mine(),full=b.length>=BOOT.most,used=new Set(b.map(x=>x[1])),had=document.activeElement?.dataset?.k,rest=$('#rest');
+ $('#mine').textContent=`Your ${U.set.toLowerCase()} buttons (${b.length} of ${BOOT.most})`;
+ $('#have').innerHTML=b.map(([n,k],i)=>chip(n,k,`data-pick="${i}"`,i===U.picked)).join('');
+ if(U.own!==null){if(!$('.own'))makeOwn(rest)}
+ else{if(!$('#add'))rest.innerHTML=`<div class="tools"><p id="tip"></p><button class="btn" data-do="left" aria-label="Move left">←</button><button class="btn" data-do="right" aria-label="Move right">→</button><button class="btn" data-do="remove">Remove</button><button class="btn" data-do="over">Start over</button></div><section class="card" style="margin-top:12px"><h3 id="more"></h3><div class="chips" id="add"></div></section>`;
+  $('#more').textContent=full?'This set is full. Remove a button to add another':'Click to add';
+  $('#add').hidden=full;$('#add').innerHTML=full?'':chip('Make my own','own','data-do="own"',true)+BOOT.ready.filter(r=>!used.has(r[1])).map(([n,k])=>chip(n,k,'data-add')).join('');
+  const p=U.picked!==null;$('#tip').textContent=p?`${b[U.picked][0]}  presses  ${spell(b[U.picked][1])}`:'Click a button to move or remove it.';
+  $$('.tools .btn').forEach(x=>x.hidden=(x.dataset.do==='over')===p)}
+ if(had)$$('.chip').find(c=>c.dataset.k===had)?.focus({preventScroll:true})}
+const putAway=()=>{S.news=null;tell(page())};
+function keep(list){C().buttons={...C().buttons,[U.set]:list};say('buttons',C().buttons);sync()}
+function shift(by){const b=[...mine()],to=Math.max(0,Math.min(b.length-1,U.picked+by));b.splice(to,0,b.splice(U.picked,1)[0]);U.picked=to;keep(b)}
+function makeOwn(box){box.innerHTML=`<section class="card own"><h3>Make my own</h3><ol><li><span id="press">Press the keys now, on this laptop's keyboard.</span><p>One key, with or without Ctrl and Shift. Alt and the Windows key are blocked, to keep your laptop safer.</p></li>
+  <li><label for="ownName">Give it a short name, up to ${BOOT.name} letters.</label><input id="ownName" maxlength="${BOOT.name}" autocomplete="off" spellcheck="false"></li></ol><div class="acts"><button class="btn main" data-do="ownAdd">Add</button><button class="btn" data-do="ownStop">Cancel</button></div></section>`;
+ document.activeElement?.blur();enter([box.firstElementChild])}
+const press=(words,good)=>{const p=$('#press');p.textContent=words;p.classList.toggle('told',true);move(p,good?[{transform:'translateY(4px)',opacity:.3},{transform:'none',opacity:1}]:[{transform:'none'},{transform:'translateX(-5px)'},{transform:'translateX(5px)'},{transform:'none'}],{x:.7})};
+const CODES={BracketLeft:'[',BracketRight:']',Semicolon:';',Quote:"'",Comma:',',Period:'.',Slash:'/',Backslash:'\\',Backquote:'`',Equal:'plus',Minus:'minus',NumpadAdd:'plus',NumpadSubtract:'minus'};
+const KEYS={escape:'esc',' ':'space',arrowup:'up',arrowdown:'down',arrowleft:'left',arrowright:'right','+':'plus','-':'minus',control:'ctrl'};
+/* a key pressed on the laptop while a button is being made */
+addEventListener('keydown',e=>{
+ if(U.own===null||!$('.own')||e.target.id==='ownName'){if(e.target.id==='ownName'&&e.key==='Enter')DO.ownAdd();return}
+ e.preventDefault();if(e.repeat)return;
+ let k=e.key.toLowerCase();k=KEYS[k]||k;
+ if(!BOOT.keys.includes(k)&&!BOOT.hold.includes(k))k=CODES[e.code]||/^(?:Key|Digit|Numpad)(\w)$/.exec(e.code)?.[1].toLowerCase()||k;
+ const held=[['ctrl',e.ctrlKey],['shift',e.shiftKey]].filter(([n,on])=>on&&n!==k).map(h=>h[0]);
+ if(BOOT.hold.includes(k)&&held.length)return;  // Ctrl and Shift are both down, and the key itself is still to come
+ const good=!e.altKey&&!e.metaKey&&(BOOT.keys.includes(k)||BOOT.hold.includes(k))&&!(held.includes('ctrl')&&k==='esc');  // Ctrl+Esc opens the Start menu
+ U.own=good?[...held,k].join('+'):'';press(good?`It will press  ${spell(U.own)}`:"That one isn't allowed. Try other keys.",good)});
+
+/* The welcome */
+const BOTH=`<svg viewBox="0 0 400 300" aria-hidden="true"><rect x="40" y="30" width="262" height="168" rx="14" fill="var(--quiet)" stroke="var(--line)" stroke-width="2"/><rect x="54" y="44" width="234" height="140" rx="6" fill="var(--here)"/><path d="M14 214h314" stroke="var(--track)" stroke-width="14" stroke-linecap="round"/>
+ <path class="line far" pathLength="1" d="M82 128c22-52 40 34 62-10s38 40 58 2 30-20 52-18" stroke="var(--strong)" stroke-width="6"/>
+ <g class="pad"><rect x="206" y="118" width="172" height="130" rx="16" fill="var(--card)" stroke="var(--main)" stroke-width="3"/><rect x="218" y="130" width="148" height="106" rx="7" fill="var(--back)"/>
+ <path class="line near" pathLength="1" d="M236 194c14-34 26 22 40-6s24 26 37 1 20-13 34-12" stroke="var(--strong)" stroke-width="5"/></g>
+ <g class="pen" style="transform:translate(347px,177px)"><path d="M0 0l7-15 46-46 9 9-46 46z" fill="var(--text)"/><path d="M0 0l7-15 9 9z" fill="var(--soft)"/></g></svg>`;
+const STEPS=[
+ ()=>[`<div class="step">${BOTH}<div><h2>Welcome to LaPad</h2><p>Draw, click and type on this laptop from your iPad or phone.</p></div></div>`,'<button class="btn" data-do="skipGuide">Skip</button><button class="btn main" data-step="1">Start</button>'],
+ ()=>[`<div class="step one"><div><h2>Pick your look</h2><p>Your iPad or phone wears it too. You can change it later under Appearance.</p>${themes()}${seg('look',BOOT.choices.look)}</div></div>`,'<button class="btn" data-step="0">Back</button><button class="btn main" data-step="2">Next</button>'],
+ ()=>[S.now.kind==='waiting'?`<div class="step">${paper()}<div><h2>Connect your iPad or phone</h2><ol><li>Put it on the same Wi-Fi as this laptop.</li><li>Point its camera at the code, and tap the link.</li><li>Click Allow here on the laptop.</li></ol>${S.now.safe==='LaPad'?'':typed()}${told()}</div></div>`:
+  `<div class="step one"><div class="card hold">${HERO[S.now.kind]()}</div></div>`,S.now.kind==='ask'?'':'<button class="btn" data-step="1">Back</button><button class="btn" data-do="skipGuide">Do this later</button>'],
+ ()=>[`<div class="step"><svg class="big" viewBox="0 0 100 100" aria-hidden="true">${LOGO}</svg><div><h2>You're connected</h2><p>Open Paint or a game on this laptop, and try it from your device. For drawing, this one helps:</p><div class="tiles">${tile('pressure')}</div></div></div>`,'<button class="btn main" data-do="skipGuide">Done</button>']];
+function step(n){const was=U.step,g=$('.guide')||win.appendChild(Object.assign(document.createElement('div'),{className:'guide'}));U.step=n;
+ $('.body').inert=$('.top').inert=true;
+ if(!g.firstChild)g.innerHTML='<div class="foot"><div class="dots" aria-hidden="true"><i></i><i></i><i></i><i></i></div><div class="acts" style="padding:0"></div></div>';
+ const old=$('.step',g),[body,buttons]=STEPS[n](),dir=was===null||n>=was?1:-1;
+ const put=()=>{old?.remove();$('.step',g)?.remove();g.insertAdjacentHTML('afterbegin',body);$('.foot .acts',g).innerHTML=buttons;$$('.dots i',g).forEach((d,i)=>d.classList.toggle('now',i===n));sync(true);
+  const s=$('.step',g),all=[...s.children].flatMap(e=>e.tagName==='DIV'&&!e.matches('.paper,.hold')?[...e.children]:[e]);
+  all.forEach((e,i)=>move(e,[{opacity:0,transform:`translateX(${dir*28}px)`},{opacity:1,transform:'none'}],{x:1.2,delay:i*STEP*1.5}));
+  const card=$('.hold',s);if(card)play(card.firstElementChild);
+  if(n===0){draw($('.near',s),3.4,T);draw($('.far',s),3.4,T*1.35);
+   if(T){const path=$('.near',s),len=path.getTotalLength(),spot=i=>{const p=path.getPointAtLength(len*i/24);return{transform:`translate(${p.x}px,${p.y}px)`}};
+    move($('.pen',s),Array.from({length:25},(_,i)=>spot(i)),{x:3.4,ease:'cubic-bezier(.5,.1,.3,1)',delay:T})}}
+  if(n===3)draw($('.step .ink',g))};
+ if(old)after(move(old,[{opacity:1,transform:'none'},{opacity:0,transform:`translateX(${-dir*20}px)`}],{x:.35,ease:'ease-in',fill:'forwards'}),()=>U.step===n&&put());else put()}
+function endGuide(){const g=$('.guide');U.step=null;if(!C().welcomed){C().welcomed=true;say('welcomed')}
+ if(!g)return;$('.body').inert=$('.top').inert=false;g.inert=true;g.classList.remove('guide');g.style.cssText='position:absolute;inset:0;z-index:4;background:var(--back);display:flex;flex-direction:column';
+ $$('.page').forEach(e=>e.remove());U.page='Dashboard';at=null;go('Dashboard');enter($$('.item,.side h3,.safe'));
+ after(move(g,[{opacity:1,transform:'none'},{opacity:0,transform:'scale(1.03)'}],{x:.8,ease:CALM,fill:'forwards'}),()=>g.remove())}
+
+/* What window.py calls */
+let covered=true,ready=()=>{};
+const heroOf=s=>JSON.stringify([s.now.kind,s.now.id,s.now.code,s.now.scan,s.now.safe,s.now.address,s.now.who,s.now.title,s.now.words,s.note,s.easy,s.stream.on&&s.stream.window==='seen'&&!U.peek]);
+const pastOf=s=>JSON.stringify([!s.activity.now,s.activity.now?.since,s.activity.version,s.activity.trouble]);
+const listOf=s=>JSON.stringify([s.devices,s.trouble,s.open]);
+function show(next){
+ const old=S;next.activity.past??=old.activity.past;if(next.heard<sent)next={...next,settings:old.settings,wide:old.wide,news:old.news};S=next;
+ if(covered){if(S.now.kind!=='starting')ready();return}
+ const k=S.now.kind,changed=heroOf(old)!==heroOf(S);if(k!==old.now.kind)U.peek=false;
+ if(changed&&k!==old.now.kind){clearInterval(clock);move($('.dot'),[{transform:'scale(1)'},{transform:'scale(2.1)'},{transform:'scale(1)'}],{x:1.3,ease:CALM})}
+ if(U.step!==null){if(changed)(k==='connected'?step(3):k!=='waiting'&&k!=='starting'||U.step>1?step(2):sync());else sync();return}
+ if(changed&&['ask','problem','locked'].includes(k)&&U.page!=='Dashboard'){go('Dashboard');play($('.hero',page()).firstElementChild);return}
+ if(U.page==='Dashboard'){
+  tell(page());
+  if(changed)hero()}
+ if(U.page==='Devices'&&listOf(old)!==listOf(S))glides(()=>$$('[data-dev]',page()),'dev',()=>{page().innerHTML=SHOW.Devices()});
+ if(U.page==='Activity'&&pastOf(old)!==pastOf(S))redo('now','deep','week','past','keep');
+ else if(U.page==='Activity'&&String(old.activity.days)!==String(S.activity.days))redo('week');
+ sync()}
+
+/* Clicks */
+const clip=(e,text)=>{const was=e.textContent;document.addEventListener('copy',c=>{c.clipboardData.setData('text/plain',text);c.preventDefault()},{once:true});
+ swap(e,document.execCommand('copy')?'Copied':"Couldn't copy");setTimeout(()=>swap(e,was),1800)};
+const DO={lighter:()=>{choose('picture','Faster');const b=$('.page:not([inert]) [data-do=lighter]');if(b)b.hidden=true},report:()=>clip($('.page:not([inert]) [data-do=report]'),report()),
+ wipeAsk(){U.wipe=true;redo('keep')},wipeNo(){U.wipe=false;redo('keep')},wipe(){U.wipe=false;say('clear_history')},disconnect:()=>say('disconnect'),again:()=>say('again'),unlock:()=>say('unlock'),close:()=>say('leave'),get:()=>say('get_news'),
+ skip(){say('skip_news');putAway()},seen(){say('skip_news',false);putAway()},update:()=>say('update'),cancel:()=>say('cancel_update'),install:()=>say('install_update'),
+ air:()=>go('Livestream'),cover:()=>say('cover',S.stream.picture==='live'),peek(){U.peek=true;U.step===null?hero():step(U.step);sync()},
+ copy(){const e=$('.page:not([inert]) [data-do=copy]'),link=S.stream.link;  // the link is a secret, so it's never on the screen
+  document.addEventListener('copy',c=>{c.clipboardData.setData('text/plain',link);c.preventDefault()},{once:true});
+  swap(e,document.execCommand('copy')?'Copied':"Couldn't copy");setTimeout(()=>swap(e,'Copy link'),1800)},
+ forgetAll:()=>say('forget'),guide:()=>step(0),skipGuide:endGuide,
+ left:()=>shift(-1),right:()=>shift(1),remove(){const b=mine().filter((_,i)=>i!==U.picked);U.picked=null;keep(b)},over(){U.picked=null;keep(BOOT.sets[U.set])},
+ own(){U.own='';U.picked=null;sync()},ownStop(){U.own=null;sync()},
+ ownAdd(){const name=$('#ownName').value.trim();
+  if(!U.own)return document.activeElement.blur(),press("First press the keys, on this laptop's keyboard.");
+  if(mine().some(b=>b[1]===U.own))return press('This set already has a button for that.');
+  const b=[[name||spell(U.own).replaceAll(' ','').slice(0,BOOT.name),U.own]];U.own=null;keep([...mine(),...b])}};
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||b.disabled||b.closest('[inert]'))return;const d=b.dataset;
+ if(d.page)go(d.page);else if(d.step)step(+d.step);else if(d.sw)SWITCHES[d.sw][4](!SWITCHES[d.sw][3](),e);else if(d.v)choose(b.parentNode.dataset.seg,d.v,e);
+ else if(d.con){U.open=U.open===+d.con?null:+d.con;redo('past');$(`[data-con="${d.con}"]`)?.focus({preventScroll:true});const m=$('.more');if(m)move(m,[{opacity:0,transform:'translateY(-6px)'},{opacity:1,transform:'none'}])}
+ else if(d.color)choose('color',d.color,e);else if(d.do)DO[d.do]();
+ else if(d.answer){b.closest('.ask').inert=true;say('answer',S.now.id,{yes:true,no:false,remember:'remember'}[d.answer])}
+ else if(d.forget){b.closest('.card').inert=true;move(b.closest('.card'),[{opacity:1,transform:'none'},{opacity:0,transform:'scale(.96)'}],{x:.5,ease:CALM});say('forget',d.forget)}
+ else if(d.pick){U.picked=U.picked===+d.pick?null:+d.pick;U.own=null;sync()}
+ else if('add'in d){U.picked=null;keep([...mine(),BOOT.ready.find(r=>r[1]===d.k)])}});
+side.addEventListener('pointerover',e=>e.target.className==='kitty'&&move(e.target,[{transform:'none'},{transform:'scale(1.06,.92)',offset:.3},{transform:'scale(.97,1.05)',offset:.6},{transform:'none'}],{x:1.6,ease:CALM}));
+for(const n of['contextmenu','dragstart'])addEventListener(n,e=>e.target.id==='ownName'||e.preventDefault());
+new ResizeObserver(()=>{const y=$(`[data-page=${U.page}]`).offsetTop+1;if(y!==at){at=null;glideTo()}}).observe(win);
+
+/* Opening: the logo is there at once and draws its line. Then it goes to its place while the rest arrives. */
+wear();
+{const cover=document.createElement('div');cover.className='splash';cover.innerHTML=`<svg viewBox="0 0 100 100">${LOGO}</svg>`;win.append(cover);
+ const svg=cover.firstChild,small=$('.logo'),told=new Promise(r=>{ready=r;setTimeout(r,2500)});say('hello');
+ Promise.all([new Promise(r=>after(draw($('.ink',svg),2),r)),told]).then(()=>{
+  covered=false;const a=svg.getBoundingClientRect(),b=small.getBoundingClientRect();
+  if(C().welcomed){go('Dashboard');play($('.hero').firstElementChild)}else step(0);
+  if(!T||document.hidden)return cover.remove();
+  cover.style.background='none';cover.style.pointerEvents='none';small.style.visibility='hidden';svg.style.cssText='position:relative;z-index:1';
+  const veil=document.createElement('div');veil.style.cssText='position:absolute;inset:0;background:var(--back)';cover.prepend(veil);
+  move(veil,[{opacity:1},{opacity:0}],{x:.7,ease:CALM,fill:'forwards'});
+  if(U.step!==null){small.style.visibility='';return after(move(svg,[{opacity:1,transform:'none'},{opacity:0,transform:'scale(1.15)'}],{x:.8,ease:CALM,fill:'forwards'}),()=>cover.remove())}
+  enter($$('.item,.side h3,.safe'));move(glide,[{opacity:0},{opacity:1}],{ease:CALM,delay:STEP*2});
+  after(move(svg,[{transform:'none'},{transform:`translate(${b.x+b.width/2-a.x-a.width/2}px,${b.y+b.height/2-a.y-a.height/2}px) scale(${b.width/a.width})`}],{x:1.3,fill:'forwards'}),()=>{small.style.visibility='';cover.remove()})})}
+</script>
+</body>
+</html>

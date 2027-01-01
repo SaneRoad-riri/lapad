@@ -5,7 +5,7 @@ set "APP=%LOCALAPPDATA%\LaPad"
 if not exist "%~dp0window.py" goto unzip
 echo Setting up LaPad. This can take a few minutes the first time. Please keep this window open.
 if not exist "%APP%" mkdir "%APP%"
-for %%f in (lapad.py secure.py memory.py window.py ipad.html lapad.ico requirements.txt requirements-windows.txt) do copy /y "%~dp0%%f" "%APP%" >nul
+for %%f in (lapad.py secure.py sound.py stream.py memory.py activity.py update.py window.py window.html ipad.html lapad.ico requirements.txt requirements-windows.txt) do copy /y "%~dp0%%f" "%APP%" >nul
 if not exist "%APP%\window.py" goto failed
 xcopy /y /q /i "%~dp0art" "%APP%\art" >nul
 if errorlevel 1 goto failed

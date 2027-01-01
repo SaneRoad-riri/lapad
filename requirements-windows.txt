@@ -1,2 +1,2 @@
 -r requirements.txt
-customtkinter==6.0.0
+pywebview==6.2.1

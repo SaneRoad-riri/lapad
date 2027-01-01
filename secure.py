@@ -21,6 +21,7 @@ from cryptography.x509.oid import NameOID
 SITE = "https://saneroad-riri.github.io"  # the only website whose page may connect
 PAGE = SITE + "/lapad/ipad.html"
 MAX_MESSAGE = 4096  # bytes in one message from the iPad
+MAX_SOUND = 40000   # bytes of sound on the way to the iPad, 0.2 seconds; what doesn't fit is left out
 MAX_QUEUE = 1000    # messages from the iPad that may wait to be read
 HEARTBEAT = 5       # seconds between checks that the iPad is still there
 
@@ -77,6 +78,7 @@ class Socket:
 
     def __init__(self, protocol, session):
         self.protocol, self.session = protocol, session
+        self.sound = None  # the stream for the laptop's sound, once there is any
         self.stream, self.data, self.queue, self.closed = None, b"", asyncio.Queue(), False
         self.opened = asyncio.Event()  # the iPad opens the one stream that both sides use
 
@@ -137,6 +139,18 @@ class Socket:
 
     async def send_bytes(self, content):
         self._send(b"\1" + content)
+
+    async def send_sound(self, content):
+        """On a stream of its own, so it doesn't wait behind a picture. All pieces have the same size, so none is needed."""
+        if self.closed:
+            raise ConnectionResetError("The iPad left")
+        quic = self.protocol._quic
+        if self.sound is None:
+            self.sound = self.protocol.http.create_webtransport_stream(self.session, is_unidirectional=True)
+        sender = quic._streams[self.sound].sender
+        if sender._buffer_stop - sender._buffer_start < MAX_SOUND:
+            quic.send_stream_data(self.sound, content)
+            self.protocol.transmit()
 
     def _send(self, content):
         if self.closed or self.stream is None:
